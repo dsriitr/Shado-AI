@@ -106,7 +106,7 @@ Files land in the app's external files dir, `Android/data/com.dsr.t240ble/files/
                        | data (len bytes, <= 40KB) | "MeChoWifiEnd" (12B)
 ```
 
-App→device frames leave `seq`/`crc` zero as the doc allows; device→device frames fill
+App→device frames leave `seq`/`crc` zero as the doc allows; device→app frames fill
 every field, so each file's CRC is accumulated frame-by-frame and compared against the
 `0x1D` value. The reader resynchronises on the header magic, so a corrupt frame cannot
 wedge the stream.
@@ -127,5 +127,6 @@ Requires JDK 17+ and the Android SDK (compileSdk 34). minSdk 26, targetSdk 34.
 Runtime permissions: `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` on Android 12+,
 `ACCESS_FINE_LOCATION` (plus location services ON) on Android 11 and below.
 
-Everything lives in one file:
-`app/src/main/java/com/dsr/t240ble/MainActivity.kt`.
+Two files, no dependencies beyond the Android SDK:
+`app/src/main/java/com/dsr/t240ble/MainActivity.kt` (UI + BLE) and
+`WifiTransfer.kt` (WiFi framing, CRC, socket).
