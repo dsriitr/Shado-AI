@@ -80,6 +80,41 @@ Bind failure codes: `01` app-UUID check failed (device is bound to another
 app — unbind via raw `01 05 00`), `02` bad length, `03` command before
 handshake, `04` handshake timeout (>5 s).
 
+## WiFi transfer (pull recordings off the device)
+
+BLE is far too slow for audio files, so the vendor's bulk path is WiFi: the device
+raises its own hotspot and runs a TCP server. **WiFi: Pull Recordings** runs the
+whole sequence and logs every step.
+
+1. Over BLE, `01 0A 00` opens the hotspot. Reply `0x00` = up (bit 0 = busy with the SD card).
+2. The phone joins the AP — **SSID** from the bind JSON (`WifiSsid`), **password** =
+   the **first 8 characters of the device UUID**. On Android 10+ this uses
+   `WifiNetworkSpecifier`, so a system popup asks the user to approve the join.
+3. TCP socket to `192.168.1.1:32769`, bound to that WiFi `Network` so traffic
+   cannot leak to cellular. **The device drops BLE once the socket is up — expected.**
+4. A heartbeat (`0xFF`) goes out every 3 s; without it the device reverts to BLE after a minute.
+5. `0x74 01` enter sync mode → `0x1B` file list (one JSON: `FileNum` + `AudioFileArray`)
+   → `0x1C <filename>` per file, streaming until `0x1D crcL crcH` → `0x74 00` leave
+   sync mode → `0x0B` close WiFi, and the device returns to BLE.
+
+Files land in the app's external files dir, `Android/data/com.dsr.t240ble/files/recordings/`.
+
+### Socket framing (protocol doc ch.1 §3)
+
+```
+"MeChoWifiStart" (14B) | cmdL | cmdH | seqL | seqH | len (4B LE) | crcL | crcH
+                       | data (len bytes, <= 40KB) | "MeChoWifiEnd" (12B)
+```
+
+App→device frames leave `seq`/`crc` zero as the doc allows; device→device frames fill
+every field, so each file's CRC is accumulated frame-by-frame and compared against the
+`0x1D` value. The reader resynchronises on the header magic, so a corrupt frame cannot
+wedge the stream.
+
+`crc16()` is transcribed from the doc's C `crc16_compute()` and verified against it on
+2000 random inputs; it yields the standard CRC-16/CCITT-FALSE check value `0x29B1` for
+`"123456789"`.
+
 ## Build
 
 ```

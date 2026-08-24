@@ -103,6 +103,12 @@ class MainActivity : Activity() {
     private var mtuPayload = 20                       // usable bytes per write (MTU - 3)
     private var scanning = false
     private var deviceUuid: String? = null
+    private var wifiSsid: String? = null
+
+    // WiFi transfer session
+    private var wifi: WifiTransfer? = null
+    @Volatile private var wifiBusy = false
+    private var wifiOpenPending = false
 
     // frame reassembly buffer for notifications (JSON payloads can span notifications)
     private var rxBuf = ByteArray(0)
@@ -161,6 +167,11 @@ class MainActivity : Activity() {
         row2.addView(button("Read Battery") { onReadBattery() })
         row2.addView(button("Enable USB Disk") { onEnableUsbDisk() })
         root.addView(row2)
+
+        val rowWifi = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowWifi.addView(button("WiFi: Pull Recordings") { onWifiTransfer() })
+        rowWifi.addView(button("Abort WiFi") { onAbortWifi() })
+        root.addView(rowWifi)
 
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rawInput = EditText(this).apply {
@@ -498,7 +509,7 @@ class MainActivity : Activity() {
                     toast("Battery: $pct%")
                 }
                 CMD_GET_SN -> fixed(21) { log("SN: \"${String(rxBuf, 3, 18)}\"") }
-                CMD_WIFI_OPEN -> fixed(4) { log("wifi-open result: 0x%02X".format(rxBuf[3])) }
+                CMD_WIFI_OPEN -> fixed(4) { onWifiOpenResult(rxBuf[3].toInt() and 0xFF) }
                 CMD_WIFI_CLOSE -> fixed(3) { onWifiClosedAck() }
                 CMD_STORAGE_SET -> fixed(4) { onStorageSetAck(rxBuf[3].toInt() and 0xFF) }
                 CMD_STORAGE_GET -> fixed(4) { onStorageState(rxBuf[3].toInt() and 0xFF) }
@@ -577,6 +588,12 @@ class MainActivity : Activity() {
                 if (code == 0x00) {
                     setStatus(State.BOUND, null)
                     log("BIND OK ✓" + (info?.let { "  device info: $it" } ?: ""))
+                    info?.let {
+                        try {
+                            wifiSsid = JSONObject(it).optString("WifiSsid").ifEmpty { null }
+                            wifiSsid?.let { s -> log("device AP: \"$s\"  password \"${deviceUuid?.take(8)}\"") }
+                        } catch (e: Exception) { log("!! could not read WifiSsid: $e") }
+                    }
                     sendTimeSync()
                 } else {
                     val reason = when (code) {
@@ -685,6 +702,140 @@ class MainActivity : Activity() {
 
     private fun cancelUsbTimeout() {
         usbStepTimeout?.let { ui.removeCallbacks(it) }; usbStepTimeout = null
+    }
+
+    // ---------------------------------------------------------------- WiFi pull
+
+    private fun onWifiTransfer() {
+        if (wifiBusy) { log("WiFi session already running"); return }
+        if (!requireBound()) return
+        val ssid = wifiSsid
+        val uuid = deviceUuid
+        if (ssid.isNullOrEmpty() || uuid.isNullOrEmpty()) {
+            log("!! no WifiSsid/uuid in the bind info — reconnect over BLE first"); return
+        }
+        wifiBusy = true
+        wifiOpenPending = true
+        log("== WiFi pull: asking the device to open its hotspot (0x0A) ==")
+        sendFrame(frame(CMD_WIFI_OPEN), "open WiFi")
+    }
+
+    private fun onWifiOpenResult(code: Int) {
+        log("wifi-open result: 0x%02X".format(code))
+        if (!wifiOpenPending) return
+        wifiOpenPending = false
+        if (code != 0x00) {
+            log("!! device refused to open WiFi (bit0 = busy with the SD card) — retry shortly")
+            wifiBusy = false
+            return
+        }
+        val ssid = wifiSsid ?: return
+        val pass = (deviceUuid ?: "").take(8)
+        log("device hotspot up — SSID \"$ssid\", password \"$pass\"")
+        log("(BLE drops once the socket connects — that is expected, not an error)")
+        Thread { runWifiSession(ssid, pass) }.start()
+    }
+
+    private fun onAbortWifi() {
+        val w = wifi
+        if (w == null && !wifiBusy) { log("no WiFi session running"); return }
+        log("aborting WiFi session…")
+        Thread {
+            try { if (w != null && w.running) w.sendFrame(WifiTransfer.CMD_WIFI_CLOSE) } catch (_: Exception) {}
+            w?.close()
+            wifi = null; wifiBusy = false; wifiOpenPending = false
+            log("WiFi session aborted — the device should return to BLE shortly")
+        }.start()
+    }
+
+    /** The whole WiFi pull, on a worker thread: join AP -> socket -> list -> download -> close. */
+    private fun runWifiSession(ssid: String, pass: String) {
+        val w = WifiTransfer(applicationContext) { m -> log(m) }
+        wifi = w
+        try {
+            if (!w.joinAndConnect(ssid, pass)) return
+
+            w.sendFrame(WifiTransfer.CMD_SYNC_MODE, byteArrayOf(0x01))
+            log("TX(wifi) sync mode ON (0x74 01)")
+            if (w.await(WifiTransfer.CMD_SYNC_MODE) == null) { log("!! no ack for sync mode ON"); return }
+            log("sync mode ON acked")
+
+            w.sendFrame(WifiTransfer.CMD_FILE_LIST)
+            log("TX(wifi) file list (0x1B)")
+            val listFrame = w.await(WifiTransfer.CMD_FILE_LIST)
+            if (listFrame == null) { log("!! no file list came back"); return }
+            log("file list: " + String(listFrame.data, Charsets.UTF_8))
+            val files = parseFileList(String(listFrame.data, Charsets.UTF_8))
+            if (files.isEmpty()) log("no recordings listed (device may still be scanning the disk)")
+            else log("${files.size} recording(s) to pull")
+
+            val dir = java.io.File(getExternalFilesDir(null), "recordings").apply { mkdirs() }
+            log("saving into: ${dir.absolutePath}")
+            for ((i, name) in files.withIndex()) pullOne(w, name, dir, i + 1, files.size)
+
+            w.sendFrame(WifiTransfer.CMD_SYNC_MODE, byteArrayOf(0x00))
+            log("TX(wifi) sync mode OFF")
+            w.await(WifiTransfer.CMD_SYNC_MODE)
+
+            w.sendFrame(WifiTransfer.CMD_WIFI_CLOSE)
+            log("TX(wifi) close WiFi (0x0B) — device returns to BLE")
+            Thread.sleep(800)
+        } catch (e: Exception) {
+            log("!! WiFi session error: $e")
+        } finally {
+            w.close(); wifi = null; wifiBusy = false
+            log("== WiFi session ended — press Scan & Connect to come back over BLE ==")
+        }
+    }
+
+    private fun pullOne(w: WifiTransfer, name: String, dir: java.io.File, idx: Int, total: Int) {
+        log("[$idx/$total] requesting \"$name\"")
+        w.sendFrame(WifiTransfer.CMD_FILE_SYNC, name.toByteArray(Charsets.US_ASCII))
+        val target = java.io.File(dir, name)
+        val fos = java.io.FileOutputStream(target)
+        var bytes = 0L; var frames = 0; var crc = 0xFFFF; var done = false
+        val startedAt = System.currentTimeMillis()
+        try {
+            while (!done) {
+                val f = w.readFrame()
+                if (f == null) { log("[$idx/$total] !! stream ended early after $bytes bytes"); break }
+                when (f.cmd) {
+                    WifiTransfer.CMD_FILE_SYNC -> {
+                        if (f.data.isNotEmpty() && f.data[0] == '{'.code.toByte()) {
+                            log("[$idx/$total] !! device busy: " + String(f.data, Charsets.UTF_8))
+                            done = true
+                        } else {
+                            fos.write(f.data); bytes += f.data.size; frames++
+                            crc = WifiTransfer.crc16(f.data, 0, f.data.size, crc)
+                            if (frames % 25 == 0) log("   … $frames frames, ${bytes / 1024} KB")
+                        }
+                    }
+                    WifiTransfer.CMD_FILE_DONE -> {
+                        val devCrc = if (f.data.size >= 2)
+                            (f.data[0].toInt() and 0xFF) or ((f.data[1].toInt() and 0xFF) shl 8) else -1
+                        val secs = (System.currentTimeMillis() - startedAt) / 1000.0
+                        log(("[$idx/$total] \"$name\" saved — ${bytes / 1024} KB, $frames frames, " +
+                            "%.1fs, CRC device=0x%04X ours=0x%04X %s")
+                            .format(secs, devCrc, crc, if (devCrc == crc) "✓" else "MISMATCH"))
+                        done = true
+                    }
+                    WifiTransfer.CMD_HEARTBEAT -> { }
+                    else -> log(("   (unexpected wifi cmd 0x%02X, " + f.data.size + " bytes)").format(f.cmd))
+                }
+            }
+        } finally {
+            try { fos.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun parseFileList(json: String): List<String> = try {
+        val arr = JSONObject(json).optJSONArray("AudioFileArray")
+        if (arr == null) emptyList()
+        else (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.optString("file")?.ifEmpty { null }
+        }
+    } catch (e: Exception) {
+        log("!! could not parse the file list: $e"); emptyList()
     }
 
     private fun toast(msg: String) =
