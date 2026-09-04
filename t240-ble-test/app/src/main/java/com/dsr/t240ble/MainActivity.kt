@@ -789,6 +789,7 @@ class MainActivity : Activity() {
     /** The whole WiFi pull, on a worker thread: join AP -> socket -> list -> download -> close. */
     private fun runWifiSession(ssid: String, pass: String, manual: Boolean) {
         val w = WifiTransfer(applicationContext) { m -> log(m) }
+        w.expectedSsid = ssid
         wifi = w
         try {
             val ok = if (manual) w.connectViaCurrentWifi() else w.joinAndConnect(ssid, pass)
