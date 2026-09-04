@@ -109,6 +109,7 @@ class MainActivity : Activity() {
     private var wifi: WifiTransfer? = null
     @Volatile private var wifiBusy = false
     private var wifiOpenPending = false
+    private var hotspotOnly = false
 
     // frame reassembly buffer for notifications (JSON payloads can span notifications)
     private var rxBuf = ByteArray(0)
@@ -172,6 +173,11 @@ class MainActivity : Activity() {
         rowWifi.addView(button("WiFi: Pull Recordings") { onWifiTransfer() })
         rowWifi.addView(button("Abort WiFi") { onAbortWifi() })
         root.addView(rowWifi)
+
+        val rowWifi2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowWifi2.addView(button("Open Hotspot Only") { onOpenHotspotOnly() })
+        rowWifi2.addView(button("Socket Connect") { onSocketConnectManual() })
+        root.addView(rowWifi2)
 
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rawInput = EditText(this).apply {
@@ -732,8 +738,40 @@ class MainActivity : Activity() {
         val ssid = wifiSsid ?: return
         val pass = (deviceUuid ?: "").take(8)
         log("device hotspot up — SSID \"$ssid\", password \"$pass\"")
+        if (hotspotOnly) {
+            hotspotOnly = false
+            wifiBusy = false
+            log("Now join that network yourself: Settings > WiFi > \"$ssid\", password \"$pass\"")
+            log("Once the phone shows it as connected, press \"Socket Connect\".")
+            return
+        }
         log("(BLE drops once the socket connects — that is expected, not an error)")
-        Thread { runWifiSession(ssid, pass) }.start()
+        Thread {
+            // The AP needs a moment to come up; joining too early just fails.
+            log("waiting 6 s for the hotspot to start broadcasting…")
+            try { Thread.sleep(6_000) } catch (_: InterruptedException) {}
+            runWifiSession(ssid, pass, manual = false)
+        }.start()
+    }
+
+    /** Opens the device hotspot over BLE, then stops so the user can join it by hand. */
+    private fun onOpenHotspotOnly() {
+        if (wifiBusy) { log("WiFi session already running"); return }
+        if (!requireBound()) return
+        if (wifiSsid.isNullOrEmpty() || deviceUuid.isNullOrEmpty()) {
+            log("!! no WifiSsid/uuid in the bind info — reconnect over BLE first"); return
+        }
+        wifiBusy = true; wifiOpenPending = true; hotspotOnly = true
+        log("== opening the device hotspot only (you will join it manually) ==")
+        sendFrame(frame(CMD_WIFI_OPEN), "open WiFi")
+    }
+
+    /** Uses the WiFi the phone is already on — for when Android's auto-join fails. */
+    private fun onSocketConnectManual() {
+        if (wifi != null) { log("a WiFi session is already open"); return }
+        wifiBusy = true
+        log("== connecting the socket over the phone's current WiFi ==")
+        Thread { runWifiSession(wifiSsid ?: "", (deviceUuid ?: "").take(8), manual = true) }.start()
     }
 
     private fun onAbortWifi() {
@@ -743,17 +781,18 @@ class MainActivity : Activity() {
         Thread {
             try { if (w != null && w.running) w.sendFrame(WifiTransfer.CMD_WIFI_CLOSE) } catch (_: Exception) {}
             w?.close()
-            wifi = null; wifiBusy = false; wifiOpenPending = false
+            wifi = null; wifiBusy = false; wifiOpenPending = false; hotspotOnly = false
             log("WiFi session aborted — the device should return to BLE shortly")
         }.start()
     }
 
     /** The whole WiFi pull, on a worker thread: join AP -> socket -> list -> download -> close. */
-    private fun runWifiSession(ssid: String, pass: String) {
+    private fun runWifiSession(ssid: String, pass: String, manual: Boolean) {
         val w = WifiTransfer(applicationContext) { m -> log(m) }
         wifi = w
         try {
-            if (!w.joinAndConnect(ssid, pass)) return
+            val ok = if (manual) w.connectViaCurrentWifi() else w.joinAndConnect(ssid, pass)
+            if (!ok) return
 
             w.sendFrame(WifiTransfer.CMD_SYNC_MODE, byteArrayOf(0x01))
             log("TX(wifi) sync mode ON (0x74 01)")

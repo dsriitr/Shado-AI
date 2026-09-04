@@ -81,7 +81,7 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
     // ------------------------------------------------------------------ connect
 
     /** Joins the device AP (Android 10+ shows a system prompt) and opens the socket. */
-    fun joinAndConnect(ssid: String, pass: String, timeoutMs: Long = 45_000): Boolean {
+    fun joinAndConnect(ssid: String, pass: String, timeoutMs: Long = 30_000): Boolean {
         val mgr = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm = mgr
         var net: Network? = null
@@ -109,8 +109,36 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
                 log("!! requestNetwork failed: $e"); return false
             }
             latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+
+            // Some units do not broadcast the SSID; retry once treating it as hidden.
             if (net == null) {
-                log("!! could not join \"$ssid\" — popup declined, AP not up yet, or wrong password")
+                log("first join attempt failed — retrying as a hidden SSID")
+                try { mgr.unregisterNetworkCallback(cb) } catch (_: Exception) {}
+                val latch2 = CountDownLatch(1)
+                val spec2 = WifiNetworkSpecifier.Builder()
+                    .setSsid(ssid)
+                    .setWpa2Passphrase(pass)
+                    .setIsHiddenSsid(true)
+                    .build()
+                val req2 = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .setNetworkSpecifier(spec2)
+                    .build()
+                val cb2 = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(n: Network) { net = n; latch2.countDown() }
+                    override fun onUnavailable() { latch2.countDown() }
+                }
+                netCallback = cb2
+                try { mgr.requestNetwork(req2, cb2) } catch (e: Exception) { log("!! retry failed: $e") }
+                latch2.await(timeoutMs, TimeUnit.MILLISECONDS)
+            }
+
+            if (net == null) {
+                log("!! could not join \"$ssid\"")
+                log("   -> popup declined / never shown, AP not broadcasting, or password rejected")
+                log("   -> FALLBACK: join it yourself in Settings > WiFi (password \"$pass\"),")
+                log("      then press \"Socket Connect\" in the app")
                 return false
             }
             log("joined \"$ssid\"")
@@ -120,22 +148,45 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
             log("Android < 10: join \"$ssid\" manually in Settings (password $pass), then retry")
         }
 
-        return try {
-            val s = net?.socketFactory?.createSocket() ?: Socket()
-            s.connect(InetSocketAddress(IP, PORT), 15_000)
-            s.tcpNoDelay = true
-            s.soTimeout = 30_000
-            socket = s
-            input = BufferedInputStream(s.getInputStream(), 64 * 1024)
-            output = BufferedOutputStream(s.getOutputStream(), 64 * 1024)
-            running = true
-            startHeartbeat()
-            log("socket connected to $IP:$PORT")
-            true
-        } catch (e: Exception) {
-            log("!! socket connect failed: $e")
-            false
+        return openSocket(net)
+    }
+
+    /** Opens the TCP socket, bound to [net] so traffic cannot leak to cellular. */
+    private fun openSocket(net: Network?): Boolean = try {
+        val s = net?.socketFactory?.createSocket() ?: Socket()
+        s.connect(InetSocketAddress(IP, PORT), 15_000)
+        s.tcpNoDelay = true
+        s.soTimeout = 30_000
+        socket = s
+        input = BufferedInputStream(s.getInputStream(), 64 * 1024)
+        output = BufferedOutputStream(s.getOutputStream(), 64 * 1024)
+        running = true
+        startHeartbeat()
+        log("socket connected to $IP:$PORT")
+        true
+    } catch (e: Exception) {
+        log("!! socket connect failed: $e")
+        log("   -> is the phone actually joined to the device hotspot?")
+        false
+    }
+
+    /**
+     * Manual fallback: the user joined the device AP themselves in Settings, so just
+     * find the WiFi transport network and open the socket bound to it.
+     */
+    fun connectViaCurrentWifi(): Boolean {
+        val mgr = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        cm = mgr
+        @Suppress("DEPRECATION")
+        val net = mgr.allNetworks.firstOrNull { n ->
+            mgr.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
+        if (net == null) {
+            log("!! phone is not on any WiFi network — join the device hotspot in Settings first")
+            return false
+        }
+        log("using the phone's current WiFi network")
+        return openSocket(net)
     }
 
     /** The device reboots BLE if it goes 1 min without this; the doc asks for every 3 s. */
