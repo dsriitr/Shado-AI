@@ -178,16 +178,44 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
         val mgr = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm = mgr
         @Suppress("DEPRECATION")
-        val net = mgr.allNetworks.firstOrNull { n ->
+        val wifiNets = mgr.allNetworks.filter { n ->
             mgr.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
-        if (net == null) {
+        if (wifiNets.isEmpty()) {
             log("!! phone is not on any WiFi network — join the device hotspot in Settings first")
             return false
         }
-        log("using the phone's current WiFi network")
-        return openSocket(net)
+
+        // 192.168.1.1 is also the commonest home-router address, so do not just grab the
+        // first WiFi network: the device AP puts us on 192.168.1.x and has no internet.
+        var chosen: Network? = null
+        for (n in wifiNets) {
+            val lp = mgr.getLinkProperties(n)
+            val addrs = lp?.linkAddresses?.joinToString(", ") { it.address.hostAddress ?: "?" } ?: "?"
+            val caps = mgr.getNetworkCapabilities(n)
+            val validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            val onDeviceSubnet = lp?.linkAddresses?.any {
+                it.address.hostAddress?.startsWith("192.168.1.") == true
+            } == true
+            log("   wifi network ${lp?.interfaceName ?: "?"}: [$addrs] internet=$validated")
+            // the device AP: our address is on its subnet AND it offers no internet
+            if (onDeviceSubnet && !validated && chosen == null) chosen = n
+        }
+
+        if (chosen == null) {
+            log("!! none of the phone's WiFi networks looks like the device hotspot")
+            log("   (expected an address on 192.168.1.x with no internet access)")
+            log("   -> join \"$expectedSsid\" in Settings and make sure it says connected,")
+            log("      then press Socket Connect again")
+            log("   refusing to continue — 192.168.1.1 could be your home router")
+            return false
+        }
+        log("using the WiFi network that looks like the device hotspot")
+        return openSocket(chosen)
     }
+
+    /** Only used to make the "join this one" hint specific. */
+    var expectedSsid: String = "the device hotspot"
 
     /** The device reboots BLE if it goes 1 min without this; the doc asks for every 3 s. */
     private fun startHeartbeat() {
