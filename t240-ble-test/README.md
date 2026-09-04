@@ -1,5 +1,26 @@
 # T240 BLE Connect Test
 
+## Verified on real hardware — T150(BLE), 2026-08-14
+
+Confirmed the T150 speaks the T240 protocol byte-for-byte; no adaptation was needed.
+
+| Step | Frame | Result |
+| --- | --- | --- |
+| Bind | `RX 01 01 00 02 00` + info JSON | **Bound ✓** in 300 ms (5 s window) |
+| Time sync | `01 04 00` + 14 ASCII chars | echoed exactly |
+| Battery | `RX 01 09 00 59` | 89% |
+| Close WiFi | `RX 01 0B 00` | ack |
+| Enable storage | `RX 01 70 00 01` | success |
+| Verify storage | `RX 01 71 00 00` | storage allowed → USB disk on |
+
+Device reported: `name T150(BLE)`, `SN 351504224120000008`, `brand 升迈`,
+`model Record Card`, `deviceVerson 2024-06-06`, `screen no`,
+`WifiSsid T150(016a7d0d3263)`. MTU negotiated to 509 (payload 506).
+
+Notes for the next phase: the WiFi hotspot password is the **first 8 chars of the
+device UUID** (here `560fcdd9`), and `0x70` is only accepted when
+`isAudioRecorded` is `"0"` — it is rejected mid-recording.
+
 Minimal Android app whose only job is to prove a custom app can talk to the
 Shengmai T240 "Record Card" over BLE:
 
@@ -59,6 +80,41 @@ Bind failure codes: `01` app-UUID check failed (device is bound to another
 app — unbind via raw `01 05 00`), `02` bad length, `03` command before
 handshake, `04` handshake timeout (>5 s).
 
+## WiFi transfer (pull recordings off the device)
+
+BLE is far too slow for audio files, so the vendor's bulk path is WiFi: the device
+raises its own hotspot and runs a TCP server. **WiFi: Pull Recordings** runs the
+whole sequence and logs every step.
+
+1. Over BLE, `01 0A 00` opens the hotspot. Reply `0x00` = up (bit 0 = busy with the SD card).
+2. The phone joins the AP — **SSID** from the bind JSON (`WifiSsid`), **password** =
+   the **first 8 characters of the device UUID**. On Android 10+ this uses
+   `WifiNetworkSpecifier`, so a system popup asks the user to approve the join.
+3. TCP socket to `192.168.1.1:32769`, bound to that WiFi `Network` so traffic
+   cannot leak to cellular. **The device drops BLE once the socket is up — expected.**
+4. A heartbeat (`0xFF`) goes out every 3 s; without it the device reverts to BLE after a minute.
+5. `0x74 01` enter sync mode → `0x1B` file list (one JSON: `FileNum` + `AudioFileArray`)
+   → `0x1C <filename>` per file, streaming until `0x1D crcL crcH` → `0x74 00` leave
+   sync mode → `0x0B` close WiFi, and the device returns to BLE.
+
+Files land in the app's external files dir, `Android/data/com.dsr.t240ble/files/recordings/`.
+
+### Socket framing (protocol doc ch.1 §3)
+
+```
+"MeChoWifiStart" (14B) | cmdL | cmdH | seqL | seqH | len (4B LE) | crcL | crcH
+                       | data (len bytes, <= 40KB) | "MeChoWifiEnd" (12B)
+```
+
+App→device frames leave `seq`/`crc` zero as the doc allows; device→app frames fill
+every field, so each file's CRC is accumulated frame-by-frame and compared against the
+`0x1D` value. The reader resynchronises on the header magic, so a corrupt frame cannot
+wedge the stream.
+
+`crc16()` is transcribed from the doc's C `crc16_compute()` and verified against it on
+2000 random inputs; it yields the standard CRC-16/CCITT-FALSE check value `0x29B1` for
+`"123456789"`.
+
 ## Build
 
 ```
@@ -71,5 +127,6 @@ Requires JDK 17+ and the Android SDK (compileSdk 34). minSdk 26, targetSdk 34.
 Runtime permissions: `BLUETOOTH_SCAN`/`BLUETOOTH_CONNECT` on Android 12+,
 `ACCESS_FINE_LOCATION` (plus location services ON) on Android 11 and below.
 
-Everything lives in one file:
-`app/src/main/java/com/dsr/t240ble/MainActivity.kt`.
+Two files, no dependencies beyond the Android SDK:
+`app/src/main/java/com/dsr/t240ble/MainActivity.kt` (UI + BLE) and
+`WifiTransfer.kt` (WiFi framing, CRC, socket).
