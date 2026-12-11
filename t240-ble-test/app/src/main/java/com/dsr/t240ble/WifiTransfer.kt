@@ -82,6 +82,7 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
 
     /** Joins the device AP (Android 10+ shows a system prompt) and opens the socket. */
     fun joinAndConnect(ssid: String, pass: String, timeoutMs: Long = 30_000): Boolean {
+        lastSsid = ssid; lastPass = pass; lastManual = false
         val mgr = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm = mgr
         var net: Network? = null
@@ -175,6 +176,7 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
      * find the WiFi transport network and open the socket bound to it.
      */
     fun connectViaCurrentWifi(): Boolean {
+        lastManual = true
         val mgr = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm = mgr
         @Suppress("DEPRECATION")
@@ -216,6 +218,26 @@ class WifiTransfer(private val ctx: Context, private val log: (String) -> Unit) 
 
     /** Only used to make the "join this one" hint specific. */
     var expectedSsid: String = "the device hotspot"
+
+    // Remembered so a dropped transfer can get back onto the hotspot and resume (doc 三、3.6).
+    private var lastSsid = ""
+    private var lastPass = ""
+    private var lastManual = false
+
+    /**
+     * Tears the socket (and network binding) down and dials the device again, the same way
+     * the session was first established. Used when the device restarts its AP mid-transfer.
+     */
+    fun reconnect(): Boolean {
+        running = false
+        heartbeat?.interrupt(); heartbeat = null
+        try { socket?.close() } catch (_: Exception) {}
+        socket = null; input = null; output = null
+        netCallback?.let { cb -> try { cm?.unregisterNetworkCallback(cb) } catch (_: Exception) {} }
+        netCallback = null
+        log("re-joining the device hotspot to resume…")
+        return if (lastManual) connectViaCurrentWifi() else joinAndConnect(lastSsid, lastPass)
+    }
 
     /** The device reboots BLE if it goes 1 min without this; the doc asks for every 3 s. */
     private fun startHeartbeat() {
