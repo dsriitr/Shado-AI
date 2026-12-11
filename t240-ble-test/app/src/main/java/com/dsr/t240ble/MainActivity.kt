@@ -72,6 +72,13 @@ class MainActivity : Activity() {
         const val CMD_BATTERY = 0x09
         const val CMD_WIFI_OPEN = 0x0A
         const val CMD_WIFI_CLOSE = 0x0B
+        const val CMD_SOCKET_OK = 0x0C
+
+        /** How many times one file may rejoin the hotspot and resume before we give up. */
+        const val MAX_RESUMES = 3
+        /** The device answers "MemoryBusy" while it is scanning the card; it needs a moment. */
+        const val LIST_RETRIES = 5
+        const val LIST_RETRY_MS = 3_000L
         const val CMD_STORAGE_SET = 0x70
         const val CMD_STORAGE_GET = 0x71
 
@@ -517,6 +524,9 @@ class MainActivity : Activity() {
                 CMD_GET_SN -> fixed(21) { log("SN: \"${String(rxBuf, 3, 18)}\"") }
                 CMD_WIFI_OPEN -> fixed(4) { onWifiOpenResult(rxBuf[3].toInt() and 0xFF) }
                 CMD_WIFI_CLOSE -> fixed(3) { onWifiClosedAck() }
+                CMD_SOCKET_OK -> fixed(3) {
+                    log("device reports the WiFi socket is connected (0x0C) — it will now drop BLE")
+                }
                 CMD_STORAGE_SET -> fixed(4) { onStorageSetAck(rxBuf[3].toInt() and 0xFF) }
                 CMD_STORAGE_GET -> fixed(4) { onStorageState(rxBuf[3].toInt() and 0xFF) }
                 else -> { // unknown reply: no length field in protocol, consume everything
@@ -800,13 +810,21 @@ class MainActivity : Activity() {
             if (w.await(WifiTransfer.CMD_SYNC_MODE) == null) { log("!! no ack for sync mode ON"); return }
             log("sync mode ON acked")
 
-            w.sendFrame(WifiTransfer.CMD_FILE_LIST)
-            log("TX(wifi) file list (0x1B)")
-            val listFrame = w.await(WifiTransfer.CMD_FILE_LIST)
-            if (listFrame == null) { log("!! no file list came back"); return }
-            log("file list: " + String(listFrame.data, Charsets.UTF_8))
-            val files = parseFileList(String(listFrame.data, Charsets.UTF_8))
-            if (files.isEmpty()) log("no recordings listed (device may still be scanning the disk)")
+            var listJson: String? = null
+            for (attempt in 1..LIST_RETRIES) {
+                w.sendFrame(WifiTransfer.CMD_FILE_LIST)
+                log("TX(wifi) file list (0x1B), attempt $attempt")
+                val listFrame = w.await(WifiTransfer.CMD_FILE_LIST)
+                if (listFrame == null) { log("!! no file list came back"); return }
+                val body = String(listFrame.data, Charsets.UTF_8)
+                log("file list: $body")
+                if (!body.contains("MemoryBusy")) { listJson = body; break }
+                log("device is scanning the card — waiting ${LIST_RETRY_MS / 1000}s and asking again")
+                Thread.sleep(LIST_RETRY_MS)
+            }
+            if (listJson == null) { log("!! device stayed busy scanning the card — giving up"); return }
+            val files = parseFileList(listJson)
+            if (files.isEmpty()) log("no recordings listed")
             else log("${files.size} recording(s) to pull")
 
             val dir = java.io.File(getExternalFilesDir(null), "recordings").apply { mkdirs() }
@@ -834,20 +852,49 @@ class MainActivity : Activity() {
         val target = java.io.File(dir, name)
         val fos = java.io.FileOutputStream(target)
         var bytes = 0L; var frames = 0; var crc = 0xFFFF; var done = false
+        var lastSeq = -1; var lastFrameCrc = 0; var resumes = 0
         val startedAt = System.currentTimeMillis()
         try {
             while (!done) {
                 val f = w.readFrame()
-                if (f == null) { log("[$idx/$total] !! stream ended early after $bytes bytes"); break }
+                if (f == null) {
+                    // The device restarts its AP on failure (doc 三、3.6): rejoin and resume
+                    // from the last whole frame rather than pulling the file again from zero.
+                    if (lastSeq < 0 || resumes >= MAX_RESUMES) {
+                        log("[$idx/$total] !! stream ended early after $bytes bytes"); break
+                    }
+                    resumes++
+                    log("[$idx/$total] stream dropped after ${bytes / 1024} KB — " +
+                        "resume attempt $resumes of $MAX_RESUMES")
+                    if (!w.reconnect()) { log("   !! could not get back onto the hotspot"); break }
+                    val ask = JSONObject()
+                        .put("file", name).put("index", lastSeq).put("crc", lastFrameCrc)
+                    w.sendFrame(WifiTransfer.CMD_RESUME, ask.toString().toByteArray(Charsets.UTF_8))
+                    val ack = w.await(WifiTransfer.CMD_RESUME)
+                    if (ack == null || ack.data.isEmpty() || (ack.data[0].toInt() and 0xFF) != 0x01) {
+                        log("   !! device refused the resume point (frame $lastSeq)"); break
+                    }
+                    log("   resuming after frame $lastSeq")
+                    continue
+                }
                 when (f.cmd) {
                     WifiTransfer.CMD_FILE_SYNC -> {
                         if (f.data.isNotEmpty() && f.data[0] == '{'.code.toByte()) {
                             log("[$idx/$total] !! device busy: " + String(f.data, Charsets.UTF_8))
                             done = true
                         } else {
-                            fos.write(f.data); bytes += f.data.size; frames++
-                            crc = WifiTransfer.crc16(f.data, 0, f.data.size, crc)
-                            if (frames % 25 == 0) log("   … $frames frames, ${bytes / 1024} KB")
+                            val calc = WifiTransfer.crc16(f.data)
+                            if (calc != f.crc) {
+                                log(("[$idx/$total] !! frame %d CRC mismatch " +
+                                    "(header=0x%04X computed=0x%04X) — abandoning this file")
+                                    .format(f.seq, f.crc, calc))
+                                done = true
+                            } else {
+                                fos.write(f.data); bytes += f.data.size; frames++
+                                crc = WifiTransfer.crc16(f.data, 0, f.data.size, crc)
+                                lastSeq = f.seq; lastFrameCrc = f.crc
+                                if (frames % 25 == 0) log("   … $frames frames, ${bytes / 1024} KB")
+                            }
                         }
                     }
                     WifiTransfer.CMD_FILE_DONE -> {
