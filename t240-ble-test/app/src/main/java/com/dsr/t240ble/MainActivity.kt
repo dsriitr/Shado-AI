@@ -3,6 +3,7 @@ package com.dsr.t240ble
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
@@ -22,6 +23,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -115,6 +117,7 @@ class MainActivity : Activity() {
     // WiFi transfer session
     private var wifi: WifiTransfer? = null
     @Volatile private var wifiBusy = false
+    @Volatile private var bleSync: BleSync? = null
     private var wifiOpenPending = false
     private var hotspotOnly = false
 
@@ -175,6 +178,11 @@ class MainActivity : Activity() {
         row2.addView(button("Read Battery") { onReadBattery() })
         row2.addView(button("Enable USB Disk") { onEnableUsbDisk() })
         root.addView(row2)
+
+        val rowBle = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowBle.addView(button("BLE: Sync Recordings") { onBleSync() })
+        rowBle.addView(button("Stop Sync") { onStopBleSync() })
+        root.addView(rowBle)
 
         val rowWifi = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         rowWifi.addView(button("WiFi: Pull Recordings") { onWifiTransfer() })
@@ -357,6 +365,7 @@ class MainActivity : Activity() {
     }
 
     private fun disconnect(reason: String) {
+        bleSync?.linkLost()
         cancelHandshakeTimeout()
         cancelUsbTimeout()
         usbStep = 0
@@ -382,6 +391,7 @@ class MainActivity : Activity() {
                 g.requestMtu(247)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 log("disconnected, gatt status=$status" + gattStatusHint(status))
+                bleSync?.linkLost()
                 cancelHandshakeTimeout(); cancelUsbTimeout(); usbStep = 0
                 writeQueue.clear(); writeBusy = false
                 g.close()
@@ -437,13 +447,23 @@ class MainActivity : Activity() {
 
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-            val data = c.value ?: return
-            ui.post { onNotification(data) }
+            val data = c.value?.copyOf() ?: return
+            route(data)
         }
 
         // (API 33+ variant; both never fire together)
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            ui.post { onNotification(value) }
+            route(value)
+        }
+
+        /** During a BLE sync, data goes straight to the sync thread — no UI post, no hex log. */
+        private fun route(data: ByteArray) {
+            val s = bleSync
+            if (s != null && s.running) s.onData(data) else ui.post { onNotification(data) }
+        }
+
+        override fun onPhyUpdate(g: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
+            log("PHY now tx=${phyName(txPhy)} rx=${phyName(rxPhy)} (status $status)")
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
@@ -650,6 +670,51 @@ class MainActivity : Activity() {
     private fun onReadBattery() {
         if (!requireBound()) return
         sendFrame(frame(CMD_BATTERY), "read battery")
+    }
+
+    // ---------------------------------------------------------------- BLE sync
+
+    private fun onBleSync() {
+        if (state != State.BOUND) { log("!! connect and bind first"); return }
+        if (bleSync?.running == true) { log("a BLE sync is already running"); return }
+        if (wifi != null || wifiBusy) { log("!! a WiFi session is open — abort it first"); return }
+        if (usbStep != 0) { log("!! USB-disk sequence still running — wait for it"); return }
+        val g = gatt ?: return
+
+        // Ask for the fastest link the phone and device will agree on; both are best-effort.
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        g.setPreferredPhy(BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_LE_2M_MASK,
+            BluetoothDevice.PHY_OPTION_NO_PREFERRED)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val dir = java.io.File(getExternalFilesDir(null), "recordings")
+        val s = BleSync(
+            dir = dir,
+            send = { f, label -> ui.post { sendFrame(f, label) } },
+            log = { m -> log(m) },
+            onFinish = {
+                ui.post {
+                    bleSync = null
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+                }
+            },
+        )
+        bleSync = s
+        s.start()
+    }
+
+    private fun onStopBleSync() {
+        val s = bleSync
+        if (s == null || !s.running) { log("no BLE sync running"); return }
+        s.stop()
+    }
+
+    private fun phyName(p: Int) = when (p) {
+        BluetoothDevice.PHY_LE_1M -> "1M"
+        BluetoothDevice.PHY_LE_2M -> "2M"
+        BluetoothDevice.PHY_LE_CODED -> "coded"
+        else -> "?$p"
     }
 
     private fun onSendRaw() {

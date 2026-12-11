@@ -80,6 +80,24 @@ Bind failure codes: `01` app-UUID check failed (device is bound to another
 app — unbind via raw `01 05 00`), `02` bad length, `03` command before
 handshake, `04` handshake timeout (>5 s).
 
+## BLE sync (pull recordings over Bluetooth)
+
+**BLE: Sync Recordings** pulls every `.opus` file off the device over the existing BLE
+link (protocol doc 三、2), in `BleSync.kt`:
+
+`0x0B` close WiFi → `0x74 01` sync mode on → `0x1B` file list (`{"FileNum":N}` then N
+file JSONs) → `0x1C <name>` per file, audio arrives as `02 | 1C 00 | index | ≤320 B` →
+`0x1D crcL crcH` end of file → `0x74 00` sync mode off.
+
+- Files land in `Android/data/com.dsr.t240ble/files/recordings/`. A file already there
+  with the same size is skipped, so repeated syncs only pull what is new.
+- Each file is written as `<name>.part` and renamed only when the byte count matches the
+  list; the whole-file CRC from `0x1D` is checked and reported.
+- `MemoryBusy` (device scanning its card) is retried; **Stop Sync** sends `0x74 00`.
+- During a sync, notifications bypass the UI thread and the hex log, and the app asks for
+  a high-priority connection and 2M PHY. Throughput is logged per file in KB/s.
+- WAV files are listed but not pulled.
+
 ## WiFi transfer (pull recordings off the device)
 
 BLE is far too slow for audio files, so the vendor's bulk path is WiFi: the device
