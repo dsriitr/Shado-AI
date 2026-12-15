@@ -91,6 +91,7 @@ class MainActivity : Activity() {
         const val HANDSHAKE_TIMEOUT_MS = 6_000L
         const val USB_STEP_TIMEOUT_MS = 2_000L
         const val REQ_PERMS = 42
+        const val REQ_NOTIF = 43
     }
 
     private enum class State { DISCONNECTED, SCANNING, CONNECTING, HANDSHAKING, BOUND, FAILED }
@@ -118,6 +119,15 @@ class MainActivity : Activity() {
     private var wifi: WifiTransfer? = null
     @Volatile private var wifiBusy = false
     @Volatile private var bleSync: BleSync? = null
+
+    // Live Mode: real-time audio over BLE, foreground service, automatic reconnect
+    @Volatile private var live: LiveRecorder? = null
+    private var liveMode = false
+    @Volatile private var userDisconnect = false
+    private var reconnectAttempt = 0
+    private var reconnectTask: Runnable? = null
+    private var lastDeviceAddress: String? = null
+    private lateinit var liveBtn: Button
     private var wifiOpenPending = false
     private var hotspotOnly = false
 
@@ -171,8 +181,20 @@ class MainActivity : Activity() {
 
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row1.addView(button("Scan & Connect") { onScanConnect() })
-        row1.addView(button("Disconnect") { disconnect("user request") })
+        row1.addView(button("Disconnect") { userDisconnect = true; disconnect("user request") })
         root.addView(row1)
+
+        val rowLive = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        liveBtn = button("Live Mode: OFF") { onToggleLive() }
+        rowLive.addView(liveBtn)
+        rowLive.addView(button("● Start Rec") { sendRec(LiveRecorder.CMD_REC_START, "start recording") })
+        rowLive.addView(button("■ Stop Rec") { sendRec(LiveRecorder.CMD_REC_STOP, "stop recording") })
+        root.addView(rowLive)
+
+        val rowLive2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowLive2.addView(button("Pause Rec") { sendRec(LiveRecorder.CMD_REC_PAUSE, "pause recording") })
+        rowLive2.addView(button("Resume Rec") { sendRec(LiveRecorder.CMD_REC_RESUME, "resume recording") })
+        root.addView(rowLive2)
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(button("Read Battery") { onReadBattery() })
@@ -229,6 +251,15 @@ class MainActivity : Activity() {
 
     private fun setStatus(s: State, detail: String?) {
         state = s
+        if (liveMode) {
+            when (s) {
+                State.BOUND -> LiveService.update(this, detail ?: "Connected — waiting for a recording")
+                State.DISCONNECTED, State.FAILED ->
+                    if (!userDisconnect) ui.post { scheduleReconnect() }
+                    else LiveService.update(this, "Disconnected — open the app to reconnect")
+                else -> LiveService.update(this, "Connecting…")
+            }
+        }
         ui.post {
             val text = when (s) {
                 State.DISCONNECTED -> "Disconnected"
@@ -295,6 +326,8 @@ class MainActivity : Activity() {
         if (scanning || state == State.CONNECTING || state == State.HANDSHAKING) {
             log("already busy (state=$state)"); return
         }
+        userDisconnect = false
+        reconnectTask?.let { ui.removeCallbacks(it) }; reconnectTask = null
         if (gatt != null) disconnect("reconnecting")
 
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
@@ -351,6 +384,7 @@ class MainActivity : Activity() {
 
             stopScan()
             log("MATCH \"${name ?: "(no name)"}\" $addr — connecting")
+            lastDeviceAddress = addr
             setStatus(State.CONNECTING, name ?: addr)
             gatt = result.device.connectGatt(
                 this@MainActivity, false, gattCb, android.bluetooth.BluetoothDevice.TRANSPORT_LE
@@ -366,6 +400,7 @@ class MainActivity : Activity() {
 
     private fun disconnect(reason: String) {
         bleSync?.linkLost()
+        live?.close("disconnected ($reason)"); live = null
         cancelHandshakeTimeout()
         cancelUsbTimeout()
         usbStep = 0
@@ -392,6 +427,7 @@ class MainActivity : Activity() {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 log("disconnected, gatt status=$status" + gattStatusHint(status))
                 bleSync?.linkLost()
+                live?.close("BLE link lost"); live = null
                 cancelHandshakeTimeout(); cancelUsbTimeout(); usbStep = 0
                 writeQueue.clear(); writeBusy = false
                 g.close()
@@ -459,7 +495,9 @@ class MainActivity : Activity() {
         /** During a BLE sync, data goes straight to the sync thread — no UI post, no hex log. */
         private fun route(data: ByteArray) {
             val s = bleSync
-            if (s != null && s.running) s.onData(data) else ui.post { onNotification(data) }
+            if (s != null && s.running) { s.onData(data); return }
+            if (live?.offer(data) == true) return      // live audio + recording replies
+            ui.post { onNotification(data) }
         }
 
         override fun onPhyUpdate(g: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
@@ -631,6 +669,7 @@ class MainActivity : Activity() {
                         } catch (e: Exception) { log("!! could not read WifiSsid: $e") }
                     }
                     sendTimeSync()
+                    onBound(info)
                 } else {
                     val reason = when (code) {
                         0x01 -> "app UUID check failed (device bound to another app? unbind with 01 05 00)"
@@ -672,10 +711,99 @@ class MainActivity : Activity() {
         sendFrame(frame(CMD_BATTERY), "read battery")
     }
 
+    // ---------------------------------------------------------------- Live Mode
+
+    /** Every successful bind: start capturing live audio on this connection. */
+    private fun onBound(info: String?) {
+        reconnectAttempt = 0
+        live?.close("replaced")
+        live = LiveRecorder(
+            dir = java.io.File(getExternalFilesDir(null), "recordings"),
+            log = { m -> log(m) },
+            onState = { s -> ui.post { if (state == State.BOUND) setStatus(State.BOUND, s) } },
+        )
+        val recordingNow = try {
+            info != null && JSONObject(info).optString("isAudioRecorded") == "1"
+        } catch (_: Exception) { false }
+        if (recordingNow) log("device is already recording — live audio from now on will be captured")
+        if (liveMode) {
+            // doc 三、1: real-time BLE audio needs the device's WiFi off
+            sendFrame(frame(CMD_WIFI_CLOSE), "close WiFi (live audio needs it off)")
+            log("live mode: connected — tap the device button or ● Start Rec to record")
+        }
+    }
+
+    private fun onToggleLive() {
+        if (!liveMode) {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+            liveMode = true
+            userDisconnect = false
+            reconnectAttempt = 0
+            liveBtn.text = "Live Mode: ON"
+            LiveService.start(this, if (state == State.BOUND) "Connected — waiting for a recording" else "Connecting…")
+            log("== live mode ON: stays connected with the screen off and reconnects by itself ==")
+            when (state) {
+                State.BOUND -> sendFrame(frame(CMD_WIFI_CLOSE), "close WiFi (live audio needs it off)")
+                State.DISCONNECTED, State.FAILED -> onScanConnect()
+                else -> {}
+            }
+        } else {
+            liveMode = false
+            reconnectTask?.let { ui.removeCallbacks(it) }; reconnectTask = null
+            LiveService.stop(this)
+            liveBtn.text = "Live Mode: OFF"
+            log("== live mode OFF: no background service, no automatic reconnect ==")
+        }
+    }
+
+    private fun sendRec(cmd: Int, label: String) {
+        if (state != State.BOUND) { log("!! connect and bind first"); return }
+        if (bleSync?.running == true) { log("!! a bulk sync is running — stop it first"); return }
+        sendFrame(frame(cmd), label)
+    }
+
+    /** Live Mode only: try again after 3 s, 10 s, 30 s, then every 60 s until it binds. */
+    private fun scheduleReconnect() {
+        if (!liveMode || userDisconnect || reconnectTask != null) return
+        val delays = longArrayOf(3_000, 10_000, 30_000, 60_000)
+        val d = delays[minOf(reconnectAttempt, delays.size - 1)]
+        reconnectAttempt++
+        log("live mode: reconnecting in ${d / 1000}s (attempt $reconnectAttempt)")
+        LiveService.update(this, "Device out of reach — retrying in ${d / 1000}s")
+        reconnectTask = Runnable {
+            reconnectTask = null
+            if (!liveMode || userDisconnect || (state != State.DISCONNECTED && state != State.FAILED)) return@Runnable
+            val addr = lastDeviceAddress
+            if (addr != null) reconnectDirect(addr) else onScanConnect()
+        }.also { ui.postDelayed(it, d) }
+    }
+
+    /**
+     * Reconnect without scanning. Android pauses unfiltered scans while the screen is off,
+     * so a scan from a pocket never finds the device. A direct autoConnect to the known
+     * address works with the screen off and completes whenever the device is back in range.
+     */
+    private fun reconnectDirect(addr: String) {
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        if (adapter == null || !adapter.isEnabled) {
+            log("!! Bluetooth is off — will retry"); scheduleReconnect(); return
+        }
+        gatt?.let { try { it.close() } catch (_: Exception) {} }
+        gatt = null; writeChar = null
+        writeQueue.clear(); writeBusy = false
+        rxBuf = ByteArray(0)
+        setStatus(State.CONNECTING, "waiting for device")
+        log("live mode: reconnecting to $addr — connects as soon as the device is in range")
+        gatt = adapter.getRemoteDevice(addr).connectGatt(this, true, gattCb, BluetoothDevice.TRANSPORT_LE)
+    }
+
     // ---------------------------------------------------------------- BLE sync
 
     private fun onBleSync() {
         if (state != State.BOUND) { log("!! connect and bind first"); return }
+        if (live?.recording == true) { log("!! a recording is in progress — stop it before a bulk sync"); return }
         if (bleSync?.running == true) { log("a BLE sync is already running"); return }
         if (wifi != null || wifiBusy) { log("!! a WiFi session is open — abort it first"); return }
         if (usbStep != 0) { log("!! USB-disk sequence still running — wait for it"); return }
@@ -995,6 +1123,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        liveMode = false; userDisconnect = true
+        reconnectTask?.let { ui.removeCallbacks(it) }; reconnectTask = null
+        LiveService.stop(this)
         disconnect("activity destroyed")
     }
 }

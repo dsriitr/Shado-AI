@@ -80,6 +80,27 @@ Bind failure codes: `01` app-UUID check failed (device is bound to another
 app — unbind via raw `01 05 00`), `02` bad length, `03` command before
 handshake, `04` handshake timeout (>5 s).
 
+## Live Mode (real-time audio over BLE)
+
+The device streams audio to the connected phone *while it records* (protocol doc 三、1),
+and saves the same recording to its card. `LiveRecorder.kt` captures that stream.
+
+- Recording starts from the device button or **● Start Rec** (`0x14`); the device replies
+  with the file name, then sends `02 | 14 00 | index | ≤320 B` frames. **■ Stop Rec**
+  (`0x17`) ends it with a CRC. **Pause / Resume** are `0x15` / `0x16`.
+- A capture that is complete, gap-free and CRC-matched is saved under the device's own file
+  name — the same name bulk sync uses, so bulk sync skips it. Anything less (link lost,
+  missing frames, CRC mismatch, connected mid-recording) is saved as `*.live-partial.opus`
+  / `LIVE-*-partial.opus`, leaving the real name for bulk sync to fetch in full later.
+- **Live Mode: ON** starts `LiveService`, a foreground service with an ongoing notification,
+  so the link survives the screen going off. On an unexpected disconnect it reconnects by
+  itself (3 s, 10 s, 30 s, then every 60 s), straight to the device's address with
+  `autoConnect` — Android pauses unfiltered scans with the screen off, so a scan from a
+  pocket would never find it. Pressing **Disconnect** stops the retries.
+- Real-time audio needs the device's WiFi off, so `0x0B` is sent on each bind in Live Mode.
+- Rotating the phone no longer recreates the activity (`configChanges`), which would have
+  dropped the link mid-recording. Swiping the app away from recents still ends everything.
+
 ## BLE sync (pull recordings over Bluetooth)
 
 **BLE: Sync Recordings** pulls every `.opus` file off the device over the existing BLE
