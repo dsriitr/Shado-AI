@@ -208,7 +208,7 @@ private fun FoundRow(d: FoundDevice, connecting: Boolean, enabled: Boolean, onCl
             Column(Modifier.weight(1f)) {
                 Text(d.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (connecting) "Connecting…" else signalWord(d.rssi) + " signal",
+                    if (connecting) "Connecting…" else "${signalWord(d.rssi)} signal · ${d.address.takeLast(5)}",
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                 )
             }

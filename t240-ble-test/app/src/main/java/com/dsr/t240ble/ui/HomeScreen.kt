@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -181,20 +182,27 @@ private fun RecordPanel(s: AppUi, a: Actions, connected: Boolean) {
                     }
                     Button(
                         onClick = a.stopRec, enabled = connected,
-                        colors = ButtonDefaults.buttonColors(containerColor = st.record),
+                        colors = ButtonDefaults.buttonColors(containerColor = st.record, contentColor = Color.White),
                     ) {
                         Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Stop")
                     }
                 }
             } else {
                 Text(
-                    if (canRecord) "Tap to record" else if (s.sync.running) "Recording is paused during a sync" else "Recorder not connected",
+                    when {
+                        canRecord -> "Tap to record"
+                        s.sync.running -> "Recording is unavailable while syncing"
+                        else -> "Recorder not connected"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (canRecord) "or press the button on your recorder"
-                    else "Recordings made on the recorder are kept safe until you sync",
+                    when {
+                        canRecord -> "or press the button on your recorder"
+                        s.sync.running -> "Cancel the sync below if you need to record now"
+                        else -> "Recordings made on the recorder are kept safe until you sync"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -253,7 +261,7 @@ fun RecordButton(phase: RecPhase, enabled: Boolean, onClick: () -> Unit) {
                 Icon(
                     if (active) Icons.Rounded.Stop else Icons.Rounded.Mic,
                     contentDescription = if (active) "Stop recording" else "Start recording",
-                    tint = if (enabled) cs.onPrimary else cs.onSurfaceVariant,
+                    tint = when { !enabled -> cs.onSurfaceVariant; active -> Color.White; else -> cs.onPrimary },
                     modifier = Modifier.size(56.dp),
                 )
             }

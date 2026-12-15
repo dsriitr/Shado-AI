@@ -27,7 +27,7 @@ object Format {
         bytes < 1024 -> "$bytes B"
         bytes < 1024 * 1024 -> "${(bytes / 1024.0).roundToLong()} KB"
         bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
-        else -> "%.2f GB".format(bytes / 1024.0 / 1024.0 / 1024.0)
+        else -> "%.1f GB".format(bytes / 1024.0 / 1024.0 / 1024.0)
     }
 
     fun timeOfDay(ms: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(ms))

@@ -100,7 +100,7 @@ private val LightStatus = StatusColors(
 )
 
 private val DarkStatus = StatusColors(
-    record = Color(0xFFFF5C7A),
+    record = Color(0xFFF43F5E),
     recordContainer = Color(0xFF3D1520),
     success = Color(0xFF4ADE9B),
     successContainer = Color(0xFF12301F),

@@ -131,7 +131,7 @@ private fun RecordingRow(r: Recording, onShare: () -> Unit, onDelete: () -> Unit
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                if (r.partial) "Incomplete · sync to get the full recording"
+                if (r.partial) "Incomplete · sync to finish"
                 else "${Format.duration(r.seconds)} · ${Format.size(r.bytes)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (r.partial) st.warning else cs.onSurfaceVariant,
