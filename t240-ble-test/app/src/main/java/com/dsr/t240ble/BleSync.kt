@@ -27,6 +27,7 @@ class BleSync(
     private val send: (ByteArray, String) -> Unit,
     private val log: (String) -> Unit,
     private val onFinish: () -> Unit,
+    private val progress: (SyncUi) -> Unit = {},
 ) {
     companion object {
         const val CMD_WIFI_CLOSE = 0x0B
@@ -41,7 +42,7 @@ class BleSync(
         const val STALL_MS = 15_000L       // no audio for this long = transfer stalled
         const val BUSY_RETRIES = 5
         const val BUSY_WAIT_MS = 3_000L
-        const val PROGRESS_MS = 2_000L
+        const val PROGRESS_MS = 1_000L
 
         private val STOP = ByteArray(0)
     }
@@ -61,6 +62,23 @@ class BleSync(
     @Volatile var running = true
         private set
     @Volatile private var linkUp = true
+
+    // progress across the whole run
+    private var fileIdx = 0
+    private var fileCnt = 0
+    private var baseBytes = 0L
+    private var allBytes = 0L
+    private var runStart = 0L
+    private var error: String? = null
+
+    private fun report(stage: SyncStage, name: String? = null, current: Long = 0) {
+        val secs = (System.currentTimeMillis() - runStart) / 1000.0
+        val done = baseBytes + current
+        progress(SyncUi(
+            running = true, stage = stage, fileIndex = fileIdx, fileCount = fileCnt, fileName = name,
+            bytes = done, totalBytes = allBytes, kbPerSec = if (secs > 0.5) done / 1024.0 / secs else 0.0,
+        ))
+    }
 
     fun start() = Thread(::run, "ble-sync").start()
 
@@ -88,6 +106,8 @@ class BleSync(
 
     private fun run() {
         val t0 = System.currentTimeMillis()
+        runStart = t0
+        report(SyncStage.PREPARING)
         var pulled = 0; var skipped = 0; var failed = 0; var totalBytes = 0L
         try {
             log("== BLE sync: saving into ${dir.absolutePath} ==")
@@ -101,23 +121,31 @@ class BleSync(
                 if (running) log("!! device did not acknowledge sync mode"); return
             }
 
-            val list = fetchList() ?: return
+            report(SyncStage.LISTING)
+            val list = fetchList() ?: run { if (running) error = "The recorder did not send its file list"; return }
             val opus = list.filter { it.name.endsWith(".opus", ignoreCase = true) }
             val other = list.size - opus.size
             val needBytes = opus.sumOf { it.size }
             log("${list.size} file(s) on device: ${opus.size} opus " +
                 "(${needBytes / 1024} KB)" + if (other > 0) ", $other other (not pulled)" else "")
 
-            for ((i, e) in opus.withIndex()) {
-                if (!running) break
-                val tag = "[${i + 1}/${opus.size}]"
+            val toPull = opus.filter { e ->
                 val out = File(dir, e.name)
-                if (out.exists() && out.length() == e.size) {
-                    log("$tag ${e.name} — already have it, skipping"); skipped++; continue
-                }
+                !(out.exists() && out.length() == e.size)
+            }
+            skipped = opus.size - toPull.size
+            if (skipped > 0) log("$skipped already on this phone — skipping those")
+            fileCnt = toPull.size; allBytes = toPull.sumOf { it.size }; baseBytes = 0
+            for ((i, e) in toPull.withIndex()) {
+                if (!running) break
+                fileIdx = i + 1
+                val tag = "[${i + 1}/${toPull.size}]"
+                report(SyncStage.DOWNLOADING, e.name)
                 val got = pullFile(e, tag)
                 if (got >= 0) { pulled++; totalBytes += got } else failed++
+                baseBytes += e.size
             }
+            if (running) report(SyncStage.FINISHING)
         } catch (e: Exception) {
             log("!! sync error: $e")
         } finally {
@@ -127,7 +155,19 @@ class BleSync(
             log("== BLE sync finished: $pulled pulled, $skipped already had, $failed failed — " +
                 "%d KB in %.0fs (%.1f KB/s overall) ==".format(totalBytes / 1024, secs, rate))
             if (strayAudio > 0) log("   (ignored $strayAudio audio frames that were not part of a file pull)")
+            val stopped = !running
             running = false
+            val summary = when {
+                error != null -> null
+                pulled == 0 && failed == 0 -> "Everything was already on this phone"
+                failed == 0 -> "$pulled new recording${if (pulled == 1) "" else "s"} synced"
+                else -> "$pulled synced, $failed failed"
+            }
+            progress(SyncUi(
+                running = false,
+                lastSummary = if (stopped && error == null && !linkUp) null else summary,
+                error = error ?: if (!linkUp) "Connection to the recorder was lost" else null,
+            ))
             onFinish()
         }
     }
@@ -192,6 +232,7 @@ class BleSync(
                         val now = System.currentTimeMillis()
                         if (now - lastReport >= PROGRESS_MS) {
                             lastReport = now
+                            report(SyncStage.DOWNLOADING, e.name, bytes)
                             val kbs = bytes / 1024.0 / ((now - started) / 1000.0)
                             val pct = if (e.size > 0) bytes * 100 / e.size else 0
                             log("$tag   ${bytes / 1024} / ${e.size / 1024} KB ($pct%%), %.1f KB/s".format(kbs))

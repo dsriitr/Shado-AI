@@ -31,7 +31,7 @@ import java.util.concurrent.LinkedBlockingQueue
 class LiveRecorder(
     private val dir: File,
     private val log: (String) -> Unit,
-    private val onState: (String?) -> Unit,   // "● REC 12:34  R….opus", or null when idle
+    private val onState: (RecUi) -> Unit,
 ) {
     companion object {
         const val CMD_REC_START = 0x14
@@ -41,7 +41,7 @@ class LiveRecorder(
         const val TYPE_AUDIO: Byte = 0x02
         const val BYTES_PER_SEC = 4_000          // opus 32 kbps CBR (doc 一、4)
         const val LOG_EVERY_MS = 30_000L
-        const val STATE_EVERY_MS = 5_000L
+        const val STATE_EVERY_MS = 1_000L
         private val STOP = ByteArray(0)
 
         fun clock(bytes: Long): String {
@@ -74,6 +74,7 @@ class LiveRecorder(
     private var gaps = 0
     private var lastLog = 0L
     private var lastState = 0L
+    private var paused = false
 
     init { Thread(::run, "live-rx").apply { isDaemon = true }.start() }
 
@@ -174,8 +175,12 @@ class LiveRecorder(
                     else -> log("recording started (reply: ${text.ifEmpty { "no JSON" }})")
                 }
             }
-            CMD_REC_PAUSE -> log(if (data.firstOrNull()?.toInt() == 1) "recording paused" else "!! pause refused (not recording?)")
-            CMD_REC_RESUME -> log(if (data.firstOrNull()?.toInt() == 1) "recording resumed" else "!! resume refused (not recording?)")
+            CMD_REC_PAUSE -> if (data.firstOrNull()?.toInt() == 1) {
+                log("recording paused"); paused = true; emit()
+            } else log("!! pause refused (not recording?)")
+            CMD_REC_RESUME -> if (data.firstOrNull()?.toInt() == 1) {
+                log("recording resumed"); paused = false; emit()
+            } else log("!! resume refused (not recording?)")
             CMD_REC_STOP -> {
                 val dev = if (data.size >= 2) (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8) else null
                 if (out == null) log("■ recording stopped (no live audio was captured on this connection)")
@@ -200,7 +205,7 @@ class LiveRecorder(
         crc = WifiTransfer.crc16(b, 5, b.size - 5, crc)
 
         val now = System.currentTimeMillis()
-        if (now - lastState >= STATE_EVERY_MS) { lastState = now; onState("● REC ${clock(bytes)}  $name") }
+        if (now - lastState >= STATE_EVERY_MS) { lastState = now; emit() }
         if (now - lastLog >= LOG_EVERY_MS) {
             lastLog = now
             out!!.flush()
@@ -215,16 +220,22 @@ class LiveRecorder(
         lastLog = System.currentTimeMillis(); lastState = 0
         part = File(dir, "$file.live.part")
         out = BufferedOutputStream(FileOutputStream(part!!), 64 * 1024)
-        recording = true
-        onState("● REC 0:00  $file")
+        recording = true; paused = false
+        emit()
     }
+
+    private fun emit() = onState(
+        RecUi(
+            phase = if (paused) RecPhase.PAUSED else RecPhase.RECORDING,
+            seconds = bytes / BYTES_PER_SEC, file = name, joinedMidway = joinedMidway,
+        )
+    )
 
     private fun finish(devCrc: Int?, interrupted: String?) {
         try { out?.close() } catch (_: Exception) {}
         out = null
-        recording = false
-        onState(null)
-        val p = part ?: return
+        recording = false; paused = false
+        val p = part ?: run { onState(RecUi()); return }
         part = null
 
         val base = name.removeSuffix(".opus")
@@ -247,6 +258,8 @@ class LiveRecorder(
             interrupted, if (joinedMidway) "joined mid-recording" else null,
             if (gaps > 0) "$gaps gap(s)" else null,
         ).joinToString(", ")
+        onState(RecUi(lastMessage = if (complete) "Saved ${clock(bytes)} recording to this phone"
+            else "Saved ${clock(bytes)} — incomplete, sync to get the full recording"))
         if (complete) {
             log("■ recording saved: $finalName — ${clock(bytes)}, ${bytes / 1024} KB, $crcNote")
         } else {

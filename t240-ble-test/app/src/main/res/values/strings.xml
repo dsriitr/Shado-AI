@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shado</string>
+    <string name="channel_live">Recorder connection</string>
+    <string name="stop_recording">Stop recording</string>
+</resources>
