@@ -53,6 +53,7 @@ object SupportLink {
     private fun loop(address: String) {
         val started = System.currentTimeMillis()
         var sent = 0L
+        var failures = 0
         while (running) {
             if (System.currentTimeMillis() - started > MAX_ON_MS) { T150.log("live support timed out after an hour"); break }
             val batch = ArrayList<String>()
@@ -69,8 +70,10 @@ object SupportLink {
                 set { it.copy(status = "Live — connected", sent = sent) }
                 reply.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { run(it) }
             } catch (e: Exception) {
-                batch.asReversed().forEach { (pending as java.util.Queue<String>).add(it) }   // retry later
-                set { it.copy(status = "Can't reach $address — same WiFi as the computer?") }
+                batch.forEach { pending.add(it) }   // retry later
+                val why = (e.message ?: e.javaClass.simpleName).take(120)
+                if (failures++ % 10 == 0) android.util.Log.w("SupportLink", "can't reach $address", e)
+                set { it.copy(status = "Can't reach $address: $why") }
             }
             try { Thread.sleep(POLL_MS) } catch (_: InterruptedException) {}
         }
