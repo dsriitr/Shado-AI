@@ -58,6 +58,15 @@ object Updater {
             val busy = T150.ui.value.update.state
             if (busy == UpdateState.DOWNLOADING || busy == UpdateState.READY) return@execute
             if (!quiet) set { UpdateUi(UpdateState.CHECKING) }
+            // While GitHub releases aren't flowing, the developer's computer can also serve
+            // updates on the local network (same host as Live support, port 8771).
+            val lan = try { lanLatest() } catch (_: Exception) { null }
+            if (lan != null && lan.first > installedCode(app)) {
+                apkUrl = lan.third
+                T150.log("update available from the local computer: ${lan.second}")
+                set { UpdateUi(UpdateState.AVAILABLE, latestName = lan.second) }
+                return@execute
+            }
             try {
                 val c = (URL(RELEASES).openConnection() as HttpURLConnection).apply {
                     setRequestProperty("Accept", "application/vnd.github+json")
@@ -84,6 +93,20 @@ object Updater {
                 set { if (quiet) UpdateUi() else UpdateUi(UpdateState.ERROR, message = "Couldn't check for updates. Check your internet connection.") }
             }
         }
+    }
+
+    /** (versionCode, name, apk url) from http://<support host>:8771/latest.json, or null. */
+    private fun lanLatest(): Triple<Long, String, String>? {
+        val host = T150.prefs.supportAddress?.substringBefore(':')?.ifEmpty { null } ?: return null
+        val base = "http://$host:8771/"
+        val c = (URL(base + "latest.json").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3_000; readTimeout = 3_000
+        }
+        if (c.responseCode != 200) return null
+        val j = JSONObject(c.inputStream.bufferedReader().readText())
+        val code = j.optLong("code", 0)
+        val apk = j.optString("apk").ifEmpty { return null }
+        return Triple(code, j.optString("name", "Shado 1.0.$code"), base + apk)
     }
 
     fun download(ctx: Context) {

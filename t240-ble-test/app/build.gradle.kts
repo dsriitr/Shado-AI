@@ -12,8 +12,8 @@ android {
         applicationId = "com.dsr.t240ble"
         minSdk = 26
         targetSdk = 34
-        // CI sets SHADO_VERSION_CODE (100 + run number) so every published build is newer
-        // than the last; local builds stay at 3 and always see CI releases as updates.
+        // CI sets SHADO_VERSION_CODE (100 + run number). Builds on the developer's computer
+        // count up from 4 below 100, so a CI release is always newer than any of them.
         val code = System.getenv("SHADO_VERSION_CODE")?.toIntOrNull() ?: 3
         versionCode = code
         versionName = "1.0.$code"
