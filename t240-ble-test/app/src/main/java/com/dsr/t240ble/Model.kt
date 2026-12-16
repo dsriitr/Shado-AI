@@ -87,5 +87,6 @@ data class AppUi(
     val appVersion: String = "",
     val update: UpdateUi = UpdateUi(),
     val support: SupportUi = SupportUi(),
+    val player: PlayerUi = PlayerUi(),
     val log: List<String> = emptyList(),
 )

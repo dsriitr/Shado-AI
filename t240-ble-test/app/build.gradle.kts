@@ -62,10 +62,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.2")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("io.github.jaredmdobson:concentus:1.0.2")   // pure-Java Opus decoder
 
     testImplementation(composeBom)
     testImplementation("junit:junit:4.13.2")
-    testImplementation("io.github.jaredmdobson:concentus:1.0.2")   // FormatProbe only
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.20.0")

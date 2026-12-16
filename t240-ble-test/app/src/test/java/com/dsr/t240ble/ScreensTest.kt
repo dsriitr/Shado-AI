@@ -106,6 +106,9 @@ class ScreensTest {
         update = UpdateUi(UpdateState.DOWNLOADING, latestName = "Shado 1.0.107", progress = 0.42f)), tab = Tab.SETTINGS))
     @Test fun t19_home_update() = shot("19_home_update", content = app(connected.copy(
         update = UpdateUi(UpdateState.AVAILABLE, latestName = "Shado 1.0.107"))))
+    @Test fun t20_recordings_playing() = shot("20_recordings_playing", content = app(connected.copy(
+        recordings = recordings,
+        player = PlayerUi(File("/x/R20261215-094510.opus"), playing = true, positionSec = 1424, durationSec = 3912)), tab = Tab.RECORDINGS))
     @Test fun t17_home_paused() = shot("17_home_paused", content = app(connected.copy(
         rec = RecUi(RecPhase.PAUSED, seconds = 1203, file = "R20261215-160000.opus"))))
 

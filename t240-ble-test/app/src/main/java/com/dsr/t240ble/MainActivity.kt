@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
             setBackground = { T150.setBackground(it) },
             retry = { T150.retry() },
             unpair = { T150.unpair() },
-            share = { r -> share(r.file, "application/octet-stream", r.file.name) },
+            share = ::shareAudio,
             delete = { T150.delete(it) },
             usbDisk = { T150.enableUsbDisk() },
             wifiHotspot = { T150.wifiPull(hotspotOnly = true) },
@@ -82,6 +82,10 @@ class MainActivity : ComponentActivity() {
             installUpdate = { Updater.install(this) },
             startSupport = { SupportLink.start(it) },
             stopSupport = { SupportLink.stop() },
+            play = { Player.play(it.file) },
+            pause = { Player.pause() },
+            stopPlay = { Player.stop() },
+            seek = { Player.seek(it) },
         )
 
         setContent {
@@ -124,6 +128,22 @@ class MainActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_SUBJECT, subject)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, null))
+    }
+
+    /** Shares a recording as a standard WAV (converted in the background) anyone can play. */
+    private fun shareAudio(r: Recording) {
+        val name = r.file.nameWithoutExtension.replace(".live-partial", "-partial") + ".wav"
+        val out = File(File(cacheDir, "share").apply { mkdirs() }, name)
+        android.widget.Toast.makeText(this, "Preparing audio…", android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                RecorderAudio.toWav(r.file, out)
+                runOnUiThread { share(out, "audio/wav", name) }
+            } catch (e: Exception) {
+                T150.log("!! could not convert ${r.file.name}: $e")
+                runOnUiThread { android.widget.Toast.makeText(this, "Couldn't prepare that recording", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }.start()
     }
 
     private fun shareLog() {

@@ -21,6 +21,11 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,12 +55,14 @@ fun RecordingsScreen(s: AppUi, a: Actions, now: Long, contentPadding: PaddingVal
     val list = s.recordings
     val groups = list.groupBy { r -> r.startedAt?.let { Format.day(it, now) } ?: "Earlier" }
 
+    val pl = s.player
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 20.dp, end = 20.dp,
             top = contentPadding.calculateTopPadding() + 20.dp,
-            bottom = contentPadding.calculateBottomPadding() + 20.dp,
+            bottom = contentPadding.calculateBottomPadding() + 20.dp + if (pl.file != null) 96.dp else 0.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -90,13 +97,22 @@ fun RecordingsScreen(s: AppUi, a: Actions, now: Long, contentPadding: PaddingVal
                         Column {
                             rows.forEachIndexed { i, r ->
                                 if (i > 0) HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                RecordingRow(r, onShare = { a.share(r) }, onDelete = { confirm = r })
+                                val current = pl.file == r.file
+                                RecordingRow(
+                                    r, playing = current && pl.playing,
+                                    onPlay = { if (current && pl.playing) a.pause() else a.play(r) },
+                                    onShare = { a.share(r) }, onDelete = { if (current) a.stopPlay(); confirm = r },
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (pl.file != null) PlayerBar(s, a, Modifier.align(Alignment.BottomCenter)
+        .padding(start = 12.dp, end = 12.dp, bottom = contentPadding.calculateBottomPadding() + 12.dp))
     }
 
     confirm?.let { r ->
@@ -114,16 +130,17 @@ fun RecordingsScreen(s: AppUi, a: Actions, now: Long, contentPadding: PaddingVal
 }
 
 @Composable
-private fun RecordingRow(r: Recording, onShare: () -> Unit, onDelete: () -> Unit) {
+private fun RecordingRow(r: Recording, playing: Boolean, onPlay: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val st = LocalStatus.current
     var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (r.partial) IconTile(Icons.Rounded.WarningAmber, st.warning, st.warningContainer, 42.dp)
-        else IconTile(Icons.Rounded.GraphicEq, cs.primary, cs.primaryContainer, 42.dp)
+        val icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+        if (r.partial) IconTile(icon, st.warning, st.warningContainer, 42.dp)
+        else IconTile(icon, cs.primary, cs.primaryContainer, 42.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -141,7 +158,7 @@ private fun RecordingRow(r: Recording, onShare: () -> Unit, onDelete: () -> Unit
             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More options", tint = cs.onSurfaceVariant) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
-                    text = { Text("Share") },
+                    text = { Text("Share audio") },
                     leadingIcon = { Icon(Icons.Rounded.Share, null) },
                     onClick = { menu = false; onShare() },
                 )
@@ -172,5 +189,39 @@ private fun EmptyRecordings() {
             color = cs.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+@Composable
+private fun PlayerBar(s: AppUi, a: Actions, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val pl = s.player
+    val rec = s.recordings.firstOrNull { it.file == pl.file }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = cs.surfaceContainerHigh, shadowElevation = 6.dp) {
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { if (pl.playing) a.pause() else rec?.let(a.play) }) {
+                    Icon(if (pl.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (pl.playing) "Pause" else "Play")
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        rec?.startedAt?.let { Format.day(it) + ", " + Format.timeOfDay(it) } ?: pl.file?.nameWithoutExtension.orEmpty(),
+                        style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    )
+                    Text(
+                        "${Format.clock(((dragging ?: 0f) * pl.durationSec).toLong().takeIf { dragging != null } ?: pl.positionSec)} / ${Format.clock(pl.durationSec)}",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = a.stopPlay) { Icon(Icons.Rounded.Close, "Close player") }
+            }
+            Slider(
+                value = dragging ?: if (pl.durationSec > 0) (pl.positionSec.toFloat() / pl.durationSec).coerceIn(0f, 1f) else 0f,
+                onValueChange = { dragging = it },
+                onValueChangeFinished = { dragging?.let(a.seek); dragging = null },
+                modifier = Modifier.padding(horizontal = 8.dp).height(24.dp),
+            )
+        }
     }
 }

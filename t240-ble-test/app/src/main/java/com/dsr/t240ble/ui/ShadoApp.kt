@@ -66,6 +66,10 @@ class Actions(
     val installUpdate: () -> Unit = {},
     val startSupport: (String) -> Unit = {},
     val stopSupport: () -> Unit = {},
+    val play: (Recording) -> Unit = {},
+    val pause: () -> Unit = {},
+    val stopPlay: () -> Unit = {},
+    val seek: (Float) -> Unit = {},
 )
 
 enum class Tab { HOME, RECORDINGS, SETTINGS }
