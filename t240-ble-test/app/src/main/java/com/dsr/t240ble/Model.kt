@@ -82,5 +82,7 @@ data class AppUi(
     val recordings: List<Recording> = emptyList(),
     val background: Boolean = true,
     val onboarded: Boolean = false,
+    val paired: Boolean = false,          // a recorder is saved (not: currently connected)
+    val lastCrash: String? = null,
     val log: List<String> = emptyList(),
 )

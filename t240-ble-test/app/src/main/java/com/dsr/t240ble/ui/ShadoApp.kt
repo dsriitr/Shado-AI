@@ -84,7 +84,7 @@ fun ShadoApp(
     var pairing by rememberSaveable { mutableStateOf(false) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        val paired = s.link.state != LinkState.NO_DEVICE
+        val paired = s.paired
         when {
             !paired && !s.onboarded -> WelcomeScreen(onStart = a.finishWelcome)
             !hasPermission -> PermissionScreen(permissionDenied, a.requestPermissions, a.openAppSettings)

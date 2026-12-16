@@ -123,7 +123,8 @@ class MainActivity : ComponentActivity() {
     private fun shareLog() {
         val dir = File(cacheDir, "logs").apply { mkdirs() }
         val f = File(dir, "shado-log.txt")
-        f.writeText(T150.ui.value.log.joinToString("\n"))
+        val s = T150.ui.value
+        f.writeText((s.lastCrash?.let { "=== LAST CRASH ===\n$it\n=== LOG ===\n" } ?: "") + s.log.joinToString("\n"))
         share(f, "text/plain", "Shado connection log")
     }
 }

@@ -66,6 +66,18 @@ fun DiagnosticsScreen(s: AppUi, a: Actions, onBack: () -> Unit) {
                 bottom = pad.calculateBottomPadding() + 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (s.lastCrash != null) item {
+                Panel(container = cs.errorContainer) {
+                    Text("Last crash", style = MaterialTheme.typography.titleMedium, color = cs.onErrorContainer)
+                    Text("Tap the share icon above to send this with the log.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer)
+                    Spacer(Modifier.height(8.dp))
+                    SelectionContainer {
+                        Text(s.lastCrash.lines().take(40).joinToString("\n"), fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp, lineHeight = 14.sp, color = cs.onErrorContainer)
+                    }
+                }
+            }
             item {
                 Panel {
                     Text("Tools", style = MaterialTheme.typography.titleMedium)

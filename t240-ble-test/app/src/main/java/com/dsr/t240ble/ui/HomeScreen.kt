@@ -73,6 +73,11 @@ fun HomeScreen(s: AppUi, a: Actions, now: Long, contentPadding: PaddingValues) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Header(s)
+        if (s.lastCrash != null) Banner(
+            Icons.Rounded.ErrorOutline,
+            "Shado closed unexpectedly last time. The report is in Settings → Diagnostics — please share it.",
+            title = "Something went wrong", tone = Tone.WARNING,
+        )
         LinkBanner(s, a)
         RecordPanel(s, a, connected)
         SyncPanel(s.sync, now, enabled = connected && s.rec.phase == RecPhase.IDLE, recording = s.rec.phase != RecPhase.IDLE, a = a)

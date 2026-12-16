@@ -126,6 +126,7 @@ object T150 {
     fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext
+        CrashLog.install(app)
         prefs = Prefs(app)
         val f = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(btReceiver, f, Context.RECEIVER_EXPORTED)
@@ -135,6 +136,8 @@ object T150 {
             it.copy(
                 background = prefs.background,
                 onboarded = prefs.onboarded,
+                paired = addr != null,
+                lastCrash = CrashLog.takePrevious(app),
                 link = LinkUi(
                     state = if (addr == null) LinkState.NO_DEVICE else LinkState.SEARCHING,
                     device = DeviceInfo(name = prefs.deviceName ?: "", address = addr ?: ""),
@@ -282,7 +285,7 @@ object T150 {
         h.postDelayed({
             prefs.deviceAddress = null; prefs.deviceName = null
             blocked = false; cancelRetry(); closeGatt()
-            _ui.update { AppUi(background = it.background, onboarded = true, recordings = it.recordings, log = it.log) }
+            _ui.update { AppUi(background = it.background, onboarded = true, paired = false, recordings = it.recordings, log = it.log) }
             reconcile()
         }, 600)
     }
@@ -644,6 +647,7 @@ object T150 {
             prefs.deviceName = name ?: t.name
             prefs.onboarded = true
             pairTarget = null
+            _ui.update { it.copy(paired = true) }
             pairTimeout?.let { h.removeCallbacks(it) }; pairTimeout = null
             _ui.update { it.copy(pair = PairUi()) }
         }

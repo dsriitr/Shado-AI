@@ -39,6 +39,7 @@ class ScreensTest {
     private val connected = AppUi(
         link = LinkUi(LinkState.CONNECTED, device = device),
         onboarded = true,
+        paired = true,
         sync = SyncUi(lastSyncedAt = at("2026-12-15 10:42"), lastSummary = "3 new recordings synced"),
     )
 
