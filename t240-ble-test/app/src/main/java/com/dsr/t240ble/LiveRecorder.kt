@@ -75,6 +75,7 @@ class LiveRecorder(
     private var lastLog = 0L
     private var lastState = 0L
     private var paused = false
+    private var frameNo = 0
 
     init { Thread(::run, "live-rx").apply { isDaemon = true }.start() }
 
@@ -198,6 +199,9 @@ class LiveRecorder(
                 "(bulk sync will fetch the full file later)")
         }
         val index = (b[3].toInt() and 0xFF) or ((b[4].toInt() and 0xFF) shl 8)
+        if (frameNo < 4) log("   live frame #$frameNo: header %02X %02X %02X %02X %02X, %d audio bytes"
+            .format(b[0], b[1], b[2], b[3], b[4], b.size - 5))
+        frameNo++
         if (expect >= 0 && index != expect) gaps++
         expect = (index + 1) and 0xFFFF
         out!!.write(b, 5, b.size - 5)
@@ -216,7 +220,7 @@ class LiveRecorder(
     private fun open(file: String, midway: Boolean) {
         dir.mkdirs()
         name = file; joinedMidway = midway
-        bytes = 0; crc = 0xFFFF; expect = -1; gaps = 0
+        bytes = 0; crc = 0xFFFF; expect = -1; gaps = 0; frameNo = 0
         lastLog = System.currentTimeMillis(); lastState = 0
         part = File(dir, "$file.live.part")
         out = BufferedOutputStream(FileOutputStream(part!!), 64 * 1024)
@@ -240,7 +244,9 @@ class LiveRecorder(
 
         val base = name.removeSuffix(".opus")
         val crcOk = devCrc != null && devCrc == crc
-        val complete = interrupted == null && !joinedMidway && gaps == 0 && crcOk
+        // The device's CRC covers the whole file, so a match proves the copy is complete.
+        // (The frame index isn't a simple +1 counter on this firmware, so gaps alone mean little.)
+        val complete = interrupted == null && !joinedMidway && crcOk
         val finalName = when {
             complete -> name                               // what bulk sync will look for
             joinedMidway -> "$base-partial.opus"
@@ -256,7 +262,7 @@ class LiveRecorder(
         }
         val why = listOfNotNull(
             interrupted, if (joinedMidway) "joined mid-recording" else null,
-            if (gaps > 0) "$gaps gap(s)" else null,
+            if (gaps > 0 && !crcOk) "$gaps gap(s)" else null,
         ).joinToString(", ")
         onState(RecUi(lastMessage = if (complete) "Saved ${clock(bytes)} recording to this phone"
             else "Saved ${clock(bytes)} — incomplete, sync to get the full recording"))
