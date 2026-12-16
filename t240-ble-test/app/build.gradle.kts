@@ -44,6 +44,7 @@ android {
             all {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 System.getProperty("probe.dir")?.let { d -> it.systemProperty("probe.dir", d) }
+                System.getProperty("probe.tone")?.let { d -> it.systemProperty("probe.tone", d) }
             }
         }
     }

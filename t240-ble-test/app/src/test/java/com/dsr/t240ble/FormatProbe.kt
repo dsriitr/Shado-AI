@@ -122,3 +122,75 @@ class FormatProbe {
     }
 
 }
+
+/**
+ * Same idea without a WAV: the recording is of a known signal (1 kHz then 2 kHz tones played
+ * next to the recorder). A correct decode concentrates energy at those frequencies; a wrong
+ * one smears it. Run with -Dprobe.tone=/path/to/recording.opus
+ */
+class ToneProbe {
+    @Test fun probe() {
+        val f = File(System.getProperty("probe.tone") ?: "")
+        assumeTrue("set -Dprobe.tone to run", f.isFile)
+        val slots = f.readBytes().toList().chunked(80).map { it.toByteArray() }.filter { it.size == 80 }
+        val out = StringBuilder("=== ${f.name}: ${slots.size} slots\n")
+        val ka = slots.count { it[0] == 0x4B.toByte() }
+        out.append("slots starting 0x4B: $ka; second-byte values: ${slots.groupingBy { it[1].toInt() and 0xFF }.eachCount()}\n")
+        fun pk(s: ByteArray, start: Int, span: Int): ByteArray {
+            val hasPad = (s[1].toInt() and 0x40) != 0
+            val pad = s[2].toInt() and 0xFF
+            return if (!hasPad) s.copyOfRange(2, 80) else s.copyOfRange(start, (start + span - pad).coerceIn(start, 80))
+        }
+        val cands = linkedMapOf<String, List<ByteArray>>(
+            "A: s[3 .. 3+77-pad]" to slots.map { pk(it, 3, 77) },
+            "B: s[2 .. 2+78-pad]" to slots.map { pk(it, 2, 78) },
+            "C: s[3 .. 80]" to slots.map { it.copyOfRange(3, 80) },
+        )
+        for (cfg in listOf(0, 1, 2, 3, 8, 9, 10, 11)) {
+            val toc = (cfg shl 3).toByte()
+            cands["D$cfg: TOC 0x%02X + A".format(toc)] = slots.map { byteArrayOf(toc) + pk(it, 3, 77) }
+        }
+        for (rate in listOf(16000, 8000)) for ((name, packets) in cands) {
+            val dec = OpusDecoder(rate, 1)
+            val buf = ShortArray(5760)
+            val pcm = ArrayList<Short>()
+            var errors = 0
+            for (p in packets) {
+                val n = try { dec.decode(p, 0, p.size, buf, 0, 5760, false) } catch (e: Exception) { -1 }
+                if (n <= 0) errors++ else for (i in 0 until n) pcm.add(buf[i])
+            }
+            val s = pcm.toShortArray()
+            val r1 = toneRatio(s, rate, 1000.0)
+            val r2 = toneRatio(s, rate, 2000.0)
+            out.append("%5d Hz %-26s errors=%4d/%d  1kHz=%7.1f  2kHz=%7.1f\n".format(rate, name, errors, packets.size, r1, r2))
+            if (rate == 16000 && name.startsWith("A")) File(f.parentFile, f.nameWithoutExtension + "-A.raw").writeBytes(toBytes(s))
+        }
+        File(f.parentFile, f.nameWithoutExtension + "-probe.txt").writeText(out.toString())
+        println(out)
+    }
+
+    /** Best, over 20 ms frames, of tone energy vs the mean of off-tone bins. ~1 = noise. */
+    private fun toneRatio(s: ShortArray, rate: Int, hz: Double): Double {
+        val n = rate / 50
+        var best = 0.0
+        var i = 0
+        while (i + n <= s.size) {
+            val on = goertzel(s, i, n, rate, hz)
+            val offs = listOf(0.63, 0.77, 1.31, 1.47).map { goertzel(s, i, n, rate, hz * it) }
+            val off = offs.average().coerceAtLeast(1.0)
+            best = maxOf(best, on / off)
+            i += n
+        }
+        return best
+    }
+
+    private fun goertzel(s: ShortArray, off: Int, n: Int, rate: Int, hz: Double): Double {
+        val w = 2 * Math.PI * hz / rate
+        val c = 2 * Math.cos(w)
+        var a = 0.0; var b = 0.0
+        for (k in 0 until n) { val v = s[off + k] + c * a - b; b = a; a = v }
+        return a * a + b * b - c * a * b
+    }
+
+    private fun toBytes(s: ShortArray) = ByteArray(s.size * 2) { k -> (if (k % 2 == 0) s[k / 2].toInt() else s[k / 2].toInt() shr 8).toByte() }
+}
