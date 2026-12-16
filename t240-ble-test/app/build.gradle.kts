@@ -46,6 +46,7 @@ android {
                 it.enableAssertions = false   // the Opus decoder asserts on malformed input
                 System.getProperty("probe.dir")?.let { d -> it.systemProperty("probe.dir", d) }
                 System.getProperty("probe.tone")?.let { d -> it.systemProperty("probe.tone", d) }
+                System.getProperty("probe.decode")?.let { d -> it.systemProperty("probe.decode", d) }
             }
         }
     }

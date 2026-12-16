@@ -194,3 +194,39 @@ class ToneProbe {
 
     private fun toBytes(s: ShortArray) = ByteArray(s.size * 2) { k -> (if (k % 2 == 0) s[k / 2].toInt() else s[k / 2].toInt() shr 8).toByte() }
 }
+
+/**
+ * Converts recorder .opus files to standard WAV using the framing found by ToneProbe:
+ * each 80-byte slot is 'K', flags, pad, then an Opus SILK-WB 20 ms packet minus its TOC
+ * byte (0x48). Run with -Dprobe.decode=/path/a.opus,/path/b.opus → writes a.wav, b.wav.
+ */
+class DecodeToWav {
+    @Test fun decode() {
+        val list = (System.getProperty("probe.decode") ?: "").split(',').map { File(it.trim()) }.filter { it.isFile }
+        assumeTrue("set -Dprobe.decode to run", list.isNotEmpty())
+        for (f in list) {
+            val dec = OpusDecoder(16000, 1)
+            val buf = ShortArray(5760)
+            val pcm = java.io.ByteArrayOutputStream()
+            var errors = 0; var slots = 0
+            for (s in f.readBytes().toList().chunked(80).map { it.toByteArray() }.filter { it.size == 80 }) {
+                slots++
+                val hasPad = (s[1].toInt() and 0x40) != 0
+                val body = if (hasPad) s.copyOfRange(3, (3 + 77 - (s[2].toInt() and 0xFF)).coerceIn(3, 80)) else s.copyOfRange(2, 80)
+                val p = byteArrayOf(0x48) + body
+                val n = try { dec.decode(p, 0, p.size, buf, 0, 5760, false) } catch (e: Throwable) { -1 }
+                if (n <= 0) { errors++; repeat(640) { pcm.write(0) } }
+                else for (i in 0 until n) { pcm.write(buf[i].toInt() and 0xFF); pcm.write(buf[i].toInt() shr 8 and 0xFF) }
+            }
+            val data = pcm.toByteArray()
+            val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()); putInt(36 + data.size); put("WAVE".toByteArray())
+                put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(16000); putInt(32000)
+                putShort(2); putShort(16); put("data".toByteArray()); putInt(data.size)
+            }.array()
+            val out = File(f.parentFile, f.nameWithoutExtension + ".wav")
+            out.writeBytes(hdr + data)
+            println("${f.name}: $slots slots, $errors errors → ${out.name} (${data.size / 32000.0} s)")
+        }
+    }
+}
