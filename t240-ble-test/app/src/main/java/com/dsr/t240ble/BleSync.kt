@@ -28,6 +28,8 @@ class BleSync(
     private val log: (String) -> Unit,
     private val onFinish: () -> Unit,
     private val progress: (SyncUi) -> Unit = {},
+    /** Pull just this file (any type, even if already here) instead of all new recordings. */
+    private val only: String? = null,
 ) {
     companion object {
         const val CMD_WIFI_CLOSE = 0x0B
@@ -129,11 +131,14 @@ class BleSync(
             log("${list.size} file(s) on device: ${opus.size} opus " +
                 "(${needBytes / 1024} KB)" + if (other > 0) ", $other other (not pulled)" else "")
 
-            val toPull = opus.filter { e ->
+            if (only != null) log("file names on the recorder: " + list.joinToString { "${it.name} (${it.size} B)" })
+            val toPull = if (only != null) list.filter { it.name.equals(only, ignoreCase = true) }
+                .also { if (it.isEmpty()) log("!! \"$only\" is not on the recorder") }
+            else opus.filter { e ->
                 val out = File(dir, e.name)
                 !(out.exists() && out.length() == e.size)
             }
-            skipped = opus.size - toPull.size
+            skipped = if (only != null) 0 else opus.size - toPull.size
             if (skipped > 0) log("$skipped already on this phone — skipping those")
             fileCnt = toPull.size; allBytes = toPull.sumOf { it.size }; baseBytes = 0
             for ((i, e) in toPull.withIndex()) {
@@ -313,7 +318,7 @@ class BleSync(
         if (cmdBuf.isEmpty() && b[0] == TYPE_AUDIO) {
             if (b.size < 5) { log("   (short audio notification, ${b.size} bytes)"); return }
             val cmd = (b[1].toInt() and 0xFF) or ((b[2].toInt() and 0xFF) shl 8)
-            val index = (b[3].toInt() and 0xFF) or ((b[4].toInt() and 0xFF) shl 8)
+            val index = ((b[3].toInt() and 0xFF) shl 8) or (b[4].toInt() and 0xFF)   // high byte first
             events.add(Ev.Audio(cmd, index, b.copyOfRange(5, b.size)))
             return
         }

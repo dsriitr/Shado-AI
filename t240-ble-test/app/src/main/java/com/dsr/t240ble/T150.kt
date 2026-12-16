@@ -225,7 +225,7 @@ object T150 {
         if (requireBound("resume")) sendFrame(frame(LiveRecorder.CMD_REC_RESUME), "resume recording")
     }
 
-    fun startSync() = h.post {
+    fun startSync(only: String? = null) = h.post {
         if (!requireBound("sync")) return@post
         if (bleSync?.running == true) return@post
         if (live?.recording == true) {
@@ -245,6 +245,7 @@ object T150 {
                 gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
             } },
             progress = { p -> onSyncProgress(p) },
+            only = only,
         )
         bleSync = s
         _ui.update { it.copy(sync = it.sync.copy(running = true, stage = SyncStage.PREPARING, error = null)) }

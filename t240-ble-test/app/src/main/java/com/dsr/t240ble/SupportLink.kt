@@ -82,6 +82,25 @@ object SupportLink {
         set { it.copy(on = false, status = "Off") }
     }
 
+    /** Sends one recording file from this phone to the support computer. */
+    private fun upload(name: String) {
+        val address = T150.ui.value.support.address
+        val f = java.io.File(T150.recordingsDir, name)
+        if (name.isEmpty() || name.contains('/') || !f.isFile) { T150.log("!! upload: no file \"$name\" on this phone"); return }
+        Thread({
+            try {
+                val c = (URL("http://$address/upload?name=" + java.net.URLEncoder.encode(name, "UTF-8"))
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true; setFixedLengthStreamingMode(f.length())
+                    connectTimeout = 5_000; readTimeout = 60_000
+                    setRequestProperty("Content-Type", "application/octet-stream")
+                }
+                f.inputStream().use { inp -> c.outputStream.use { inp.copyTo(it) } }
+                T150.log("uploaded $name (${f.length()} B): HTTP ${c.responseCode}")
+            } catch (e: Exception) { T150.log("!! upload of $name failed: $e") }
+        }, "upload").start()
+    }
+
     /** The only things a support session can make the app do. */
     private fun run(cmd: String) {
         T150.log("support command: $cmd")
@@ -91,6 +110,8 @@ object SupportLink {
             "status" -> T150.log(T150.summary())
             "battery" -> T150.readBattery()
             "sync" -> T150.startSync()
+            "pull" -> T150.startSync(only = arg)
+            "upload" -> upload(arg)
             "stopsync" -> T150.stopSync()
             "rec" -> T150.startRecording()
             "stoprec" -> T150.stopRecording()

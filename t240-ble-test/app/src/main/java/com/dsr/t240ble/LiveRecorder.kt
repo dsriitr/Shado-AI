@@ -198,7 +198,7 @@ class LiveRecorder(
             log("● live audio arriving for a recording already in progress — capturing from here " +
                 "(bulk sync will fetch the full file later)")
         }
-        val index = (b[3].toInt() and 0xFF) or ((b[4].toInt() and 0xFF) shl 8)
+        val index = ((b[3].toInt() and 0xFF) shl 8) or (b[4].toInt() and 0xFF)   // high byte first (seen on T150)
         if (frameNo < 4) log("   live frame #$frameNo: header %02X %02X %02X %02X %02X, %d audio bytes"
             .format(b[0], b[1], b[2], b[3], b[4], b.size - 5))
         frameNo++
