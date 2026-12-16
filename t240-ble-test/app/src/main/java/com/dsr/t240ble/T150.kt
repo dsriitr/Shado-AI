@@ -138,6 +138,7 @@ object T150 {
                 onboarded = prefs.onboarded,
                 paired = addr != null,
                 lastCrash = CrashLog.takePrevious(app),
+                appVersion = Updater.installedName(app),
                 link = LinkUi(
                     state = if (addr == null) LinkState.NO_DEVICE else LinkState.SEARCHING,
                     device = DeviceInfo(name = prefs.deviceName ?: "", address = addr ?: ""),
@@ -183,6 +184,9 @@ object T150 {
     }
 
     fun onPermissionsChanged() = h.post { retryAttempt = 0; reconcile() }
+
+    /** For helpers outside the engine (the updater) that own a slice of the UI state. */
+    fun updateUi(f: (AppUi) -> AppUi) = _ui.update(f)
 
     fun finishWelcome() {
         prefs.onboarded = true

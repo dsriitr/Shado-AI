@@ -77,6 +77,9 @@ class MainActivity : ComponentActivity() {
             wifiStop = { T150.wifiAbort() },
             sendRaw = { T150.sendRaw(it) },
             shareLog = ::shareLog,
+            checkUpdate = { Updater.check(this, quiet = false) },
+            downloadUpdate = { Updater.download(this) },
+            installUpdate = { Updater.install(this) },
         )
 
         setContent {
@@ -97,6 +100,7 @@ class MainActivity : ComponentActivity() {
         T150.readBattery()
         T150.refreshRecordings()
         LiveService.sync(this)
+        Updater.check(this, quiet = true)
     }
 
     override fun onStop() {

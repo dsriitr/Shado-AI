@@ -40,6 +40,7 @@ class ScreensTest {
         link = LinkUi(LinkState.CONNECTED, device = device),
         onboarded = true,
         paired = true,
+        appVersion = "1.0.104",
         sync = SyncUi(lastSyncedAt = at("2026-12-15 10:42"), lastSummary = "3 new recordings synced"),
     )
 
@@ -101,6 +102,10 @@ class ScreensTest {
     @Test fun t15_home_recording_dark() = shot("15_home_recording_dark", dark = true, content = app(connected.copy(
         rec = RecUi(RecPhase.RECORDING, seconds = 3725, file = "R20261215-153520.opus"))))
     @Test fun t16_recordings_dark() = shot("16_recordings_dark", dark = true, content = app(connected.copy(recordings = recordings), tab = Tab.RECORDINGS))
+    @Test fun t18_settings_update() = shot("18_settings_update", content = app(connected.copy(
+        update = UpdateUi(UpdateState.DOWNLOADING, latestName = "Shado 1.0.107", progress = 0.42f)), tab = Tab.SETTINGS))
+    @Test fun t19_home_update() = shot("19_home_update", content = app(connected.copy(
+        update = UpdateUi(UpdateState.AVAILABLE, latestName = "Shado 1.0.107"))))
     @Test fun t17_home_paused() = shot("17_home_paused", content = app(connected.copy(
         rec = RecUi(RecPhase.PAUSED, seconds = 1203, file = "R20261215-160000.opus"))))
 

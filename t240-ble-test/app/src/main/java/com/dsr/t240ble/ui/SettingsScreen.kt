@@ -43,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import com.dsr.t240ble.AppUi
 import com.dsr.t240ble.Format
 import com.dsr.t240ble.LinkState
+import com.dsr.t240ble.UpdateState
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 
 @Composable
 fun SettingsScreen(s: AppUi, a: Actions, contentPadding: PaddingValues, onPairNew: () -> Unit, onDiagnostics: () -> Unit) {
@@ -116,12 +119,9 @@ fun SettingsScreen(s: AppUi, a: Actions, contentPadding: PaddingValues, onPairNe
             ActionRow(Icons.Rounded.Tune, "Diagnostics", "Connection log and advanced tools", onClick = onDiagnostics)
         }
 
-        Text(
-            "Shado 1.0",
-            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        SectionLabel("App")
+        Panel { UpdateRow(s, a) }
+        Spacer(Modifier.height(8.dp))
     }
 
     if (confirmForget) {
@@ -176,5 +176,43 @@ fun ActionRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun UpdateRow(s: AppUi, a: Actions) {
+    val cs = MaterialTheme.colorScheme
+    val u = s.update
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Shado ${s.appVersion}", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when (u.state) {
+                    UpdateState.IDLE -> "Updates install from inside the app"
+                    UpdateState.CHECKING -> "Checking for updates…"
+                    UpdateState.UP_TO_DATE -> "You're on the latest version"
+                    UpdateState.AVAILABLE -> "${u.latestName ?: "A new version"} is available"
+                    UpdateState.DOWNLOADING -> "Downloading ${u.latestName ?: "update"}… ${(u.progress * 100).toInt()}%"
+                    UpdateState.READY -> u.message ?: "Downloaded — tap Install"
+                    UpdateState.ERROR -> u.message ?: "Something went wrong"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (u.state == UpdateState.ERROR) cs.error else cs.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        when (u.state) {
+            UpdateState.AVAILABLE -> Button(onClick = a.downloadUpdate) { Text("Update") }
+            UpdateState.READY -> Button(onClick = a.installUpdate) { Text("Install") }
+            UpdateState.CHECKING, UpdateState.DOWNLOADING -> {}
+            else -> OutlinedButton(onClick = a.checkUpdate) { Text("Check") }
+        }
+    }
+    if (u.state == UpdateState.DOWNLOADING) {
+        LinearProgressIndicator(
+            progress = { u.progress },
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(6.dp).clip(CircleShape),
+            trackColor = cs.surfaceVariant,
+        )
     }
 }

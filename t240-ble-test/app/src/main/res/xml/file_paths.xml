@@ -3,4 +3,5 @@
 <paths>
     <external-files-path name="recordings" path="recordings/" />
     <cache-path name="logs" path="logs/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

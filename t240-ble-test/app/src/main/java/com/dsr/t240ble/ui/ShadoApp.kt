@@ -61,6 +61,9 @@ class Actions(
     val wifiStop: () -> Unit = {},
     val sendRaw: (String) -> Unit = {},
     val shareLog: () -> Unit = {},
+    val checkUpdate: () -> Unit = {},
+    val downloadUpdate: () -> Unit = {},
+    val installUpdate: () -> Unit = {},
 )
 
 enum class Tab { HOME, RECORDINGS, SETTINGS }

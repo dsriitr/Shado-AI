@@ -78,6 +78,11 @@ fun HomeScreen(s: AppUi, a: Actions, now: Long, contentPadding: PaddingValues) {
             "Shado closed unexpectedly last time. The report is in Settings → Diagnostics — please share it.",
             title = "Something went wrong", tone = Tone.WARNING,
         )
+        if (s.update.state == com.dsr.t240ble.UpdateState.AVAILABLE) Banner(
+            Icons.Rounded.Info, "${s.update.latestName ?: "A new version"} is ready to install.",
+            title = "Update available",
+            action = { TextButton(onClick = a.downloadUpdate) { Text("Update") } },
+        )
         LinkBanner(s, a)
         RecordPanel(s, a, connected)
         SyncPanel(s.sync, now, enabled = connected && s.rec.phase == RecPhase.IDLE, recording = s.rec.phase != RecPhase.IDLE, a = a)

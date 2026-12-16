@@ -23,7 +23,8 @@ object CrashLog {
                 val sw = StringWriter()
                 e.printStackTrace(PrintWriter(sw))
                 val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-                f.writeText("Shado ${BuildInfo.VERSION} crashed at $stamp on thread \"${t.name}\"\n\n$sw")
+                val v = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "?" }
+                f.writeText("Shado $v crashed at $stamp on thread \"${t.name}\"\n\n$sw")
             } catch (_: Throwable) {}
             previous?.uncaughtException(t, e)
         }
@@ -37,4 +38,3 @@ object CrashLog {
     }
 }
 
-object BuildInfo { const val VERSION = "1.0" }

@@ -1,4 +1,8 @@
-name: Build T240 BLE test APK
+name: Build and publish Shado
+
+# Every push to master that touches the app builds an APK and publishes it as a GitHub
+# Release tagged shado-<versionCode>. The app's "Check for updates" reads the latest
+# release, so publishing here is how updates reach phones. Other branches only build.
 
 on:
   push:
@@ -8,15 +12,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # create releases
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # Only GitHub-authored actions/* are used here, so this works even when the
-      # repository restricts third-party actions. The ubuntu-latest image already
-      # ships the Android SDK, so no setup-android action is needed.
+      # Only GitHub-authored actions/* are used, so this works even when the repository
+      # restricts third-party actions. ubuntu-latest ships the Android SDK and gh.
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
@@ -26,20 +29,45 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME  ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
-      - name: Show toolchain versions
-        run: java -version 2>&1 && echo "runner=$RUNNER_OS $RUNNER_ARCH"
+      # Updates only install over the existing app if they're signed with the same key.
+      # SHADO_KEYSTORE_B64 holds that key (base64 of the keystore); without it the build
+      # still works but is signed with a throwaway key and is not published.
+      - name: Install the signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SHADO_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::SHADO_KEYSTORE_B64 is not set — this build won't install over existing copies, so it won't be published."
+          fi
 
-      - name: Build debug APK
+      - name: Build
         working-directory: t240-ble-test
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          export SHADO_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          echo "SHADO_VERSION_CODE=$SHADO_VERSION_CODE" >> "$GITHUB_ENV"
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "shado-$SHADO_VERSION_CODE.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: t240-ble-test-debug-apk
-          path: t240-ble-test/app/build/outputs/apk/debug/app-debug.apk
+          name: shado-apk
+          path: t240-ble-test/shado-*.apk
           if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/master' && env.SIGNED == '1'
+        working-directory: t240-ble-test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "shado-$SHADO_VERSION_CODE" "shado-$SHADO_VERSION_CODE.apk" \
+            --title "Shado 1.0.$SHADO_VERSION_CODE" \
+            --notes "$(git log -1 --pretty=%s)"
