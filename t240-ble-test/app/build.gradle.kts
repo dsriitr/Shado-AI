@@ -43,6 +43,7 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.enableAssertions = false   // the Opus decoder asserts on malformed input
                 System.getProperty("probe.dir")?.let { d -> it.systemProperty("probe.dir", d) }
                 System.getProperty("probe.tone")?.let { d -> it.systemProperty("probe.tone", d) }
             }

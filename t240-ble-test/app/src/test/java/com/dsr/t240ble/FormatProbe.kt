@@ -64,7 +64,7 @@ class FormatProbe {
         val all = ArrayList<Short>(packets.size * 320)
         var errors = 0
         for (p in packets) {
-            val n = try { dec.decode(p, 0, p.size, buf, 0, 5760, false) } catch (e: Exception) { -1 }
+            val n = try { dec.decode(p, 0, p.size, buf, 0, 5760, false) } catch (e: Throwable) { -1 }
             if (n <= 0) { errors++; repeat(320) { all.add(0) } } else for (i in 0 until n) all.add(buf[i])
         }
         return all.toShortArray() to errors
@@ -156,7 +156,7 @@ class ToneProbe {
             val pcm = ArrayList<Short>()
             var errors = 0
             for (p in packets) {
-                val n = try { dec.decode(p, 0, p.size, buf, 0, 5760, false) } catch (e: Exception) { -1 }
+                val n = try { dec.decode(p, 0, p.size, buf, 0, 5760, false) } catch (e: Throwable) { -1 }
                 if (n <= 0) errors++ else for (i in 0 until n) pcm.add(buf[i])
             }
             val s = pcm.toShortArray()
