@@ -213,7 +213,7 @@ class LiveRecorder(
         if (now - lastLog >= LOG_EVERY_MS) {
             lastLog = now
             out!!.flush()
-            log("   live: ${clock(bytes)} recorded, ${bytes / 1024} KB" + if (gaps > 0) ", $gaps gap(s)" else "")
+            log("   live: ${clock(bytes)} recorded, ${bytes / 1024} KB")
         }
     }
 
