@@ -219,7 +219,7 @@ private fun RecordPanel(s: AppUi, a: Actions, connected: Boolean) {
                 )
                 AnimatedVisibility(r.lastMessage != null, enter = fadeIn(), exit = fadeOut()) {
                     Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val partial = r.lastMessage?.contains("incomplete") == true
+                        val partial = r.lastMessage?.let { it.contains("incomplete") || it.startsWith("Couldn") } == true
                         Icon(
                             if (partial) Icons.Rounded.Info else Icons.Rounded.CheckCircle, null,
                             tint = if (partial) st.warning else st.success, modifier = Modifier.size(18.dp),

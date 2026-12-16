@@ -163,11 +163,17 @@ class LiveRecorder(
                 val err = j?.optString("RecordStartErr").orEmpty()
                 val file = j?.optString("file").orEmpty()
                 when {
-                    err.isNotEmpty() -> log("!! recording did not start: $err" + when (err) {
-                        "MemoryErr" -> " (SD card missing or unsupported filesystem)"
-                        "MemoryFull" -> " (card full)"
-                        else -> ""
-                    })
+                    err.isNotEmpty() -> {
+                        // On the T150, MemoryFull with plenty of space free means the card wasn't
+                        // handed back properly after WiFi was opened; only a restart fixes it.
+                        val hint = when (err) {
+                            "MemoryErr" -> "the recorder can't read its card. Restart it; if that doesn't help, check the card."
+                            "MemoryFull" -> "the recorder says its card is full or unavailable. Restart it (hold the power button off, then on)."
+                            else -> "the recorder refused ($err)."
+                        }
+                        log("!! recording did not start: $err")
+                        onState(RecUi(lastMessage = "Couldn't start recording: $hint"))
+                    }
                     file.isNotEmpty() -> {
                         if (out != null) finish(devCrc = null, interrupted = "a new recording started")
                         open(file, midway = false)
