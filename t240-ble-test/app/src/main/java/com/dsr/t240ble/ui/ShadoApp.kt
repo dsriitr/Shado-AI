@@ -91,7 +91,8 @@ fun ShadoApp(
         when {
             !paired && !s.onboarded -> WelcomeScreen(onStart = a.finishWelcome)
             !hasPermission -> PermissionScreen(permissionDenied, a.requestPermissions, a.openAppSettings)
-            !paired -> PairScreen(s.pair, a.startScan, a.stopScan, onPick = a.pair, onBack = null)
+            !paired -> PairScreen(s.pair, a.startScan, a.stopScan, onPick = a.pair, onBack = null,
+                report = s.lastCrash, onShareReport = a.shareLog)
             page == "pair" -> {
                 BackHandler { page = null }
                 // Close once the new recorder is paired and connected.

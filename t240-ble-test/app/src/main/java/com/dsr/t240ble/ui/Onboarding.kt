@@ -131,6 +131,8 @@ fun PairScreen(
     onStop: () -> Unit,
     onPick: (FoundDevice) -> Unit,
     onBack: (() -> Unit)?,
+    report: String? = null,
+    onShareReport: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     DisposableEffect(Unit) {
@@ -171,6 +173,15 @@ fun PairScreen(
                         Text("Still looking…", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
                 }
+            }
+            if (report != null) {
+                Spacer(Modifier.height(16.dp))
+                Banner(
+                    Icons.Rounded.ErrorOutline,
+                    report.lineSequence().drop(2).take(2).joinToString(" ").take(160),
+                    title = "Shado hit an error — please share the report", tone = Tone.WARNING,
+                    action = { TextButton(onClick = onShareReport) { Text("Share report") } },
+                )
             }
             if (pair.error != null) {
                 Spacer(Modifier.height(16.dp))

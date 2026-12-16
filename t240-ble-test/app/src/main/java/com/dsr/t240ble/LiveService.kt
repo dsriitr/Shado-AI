@@ -84,9 +84,17 @@ class LiveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_REC) { T150.stopRecording(); return START_STICKY }
-        val n = build(content(T150.ui.value))
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        else startForeground(NOTIF_ID, n)
+        try {
+            val n = build(content(T150.ui.value))
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            else startForeground(NOTIF_ID, n)
+        } catch (e: Throwable) {
+            val report = CrashLog.record(this, "the background service", e)
+            T150.log("!! background service could not start: $e")
+            T150.updateUi { it.copy(lastCrash = report) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!running) {
             running = true
             scope.launch {

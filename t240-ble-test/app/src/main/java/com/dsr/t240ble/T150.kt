@@ -342,7 +342,9 @@ object T150 {
 
     // ------------------------------------------------------------------ connection policy
 
-    private fun reconcile() {
+    private fun reconcile() = guard("connection policy") { reconcileInner() }
+
+    private fun reconcileInner() {
         val addr = prefs.deviceAddress
         val a = adapter()
         val wanted = prefs.background || uiVisible
@@ -456,56 +458,64 @@ object T150 {
 
     private val gattCb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            if (g !== gatt) { g.close(); return }
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                log("link up — setting up")
-                setLink(LinkState.CONNECTING)
-                g.requestMtu(517)
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                log("disconnected (status $status)")
-                gatt = null
-                val hadBind = bound
-                dropLink("BLE link lost")
-                g.close()
-                if (pairTarget != null) { pairFailed("Couldn't connect to ${pairTarget?.name}. Try again."); return }
-                if (blocked) return
-                if (hadBind) retryAttempt = 0
-                setLink(LinkState.SEARCHING)
-                scheduleRetry()
+            guard("onConnectionStateChange") {
+                if (g !== gatt) { g.close(); return }
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    log("link up — setting up")
+                    setLink(LinkState.CONNECTING)
+                    g.requestMtu(517)
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    log("disconnected (status $status)")
+                    gatt = null
+                    val hadBind = bound
+                    dropLink("BLE link lost")
+                    g.close()
+                    if (pairTarget != null) { pairFailed("Couldn't connect to ${pairTarget?.name}. Try again."); return }
+                    if (blocked) return
+                    if (hadBind) retryAttempt = 0
+                    setLink(LinkState.SEARCHING)
+                    scheduleRetry()
+                }
             }
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            mtuPayload = if (status == BluetoothGatt.GATT_SUCCESS) mtu - 3 else 20
-            log("MTU $mtu")
-            g.discoverServices()
+            guard("onMtuChanged") {
+                mtuPayload = if (status == BluetoothGatt.GATT_SUCCESS) mtu - 3 else 20
+                log("MTU $mtu")
+                g.discoverServices()
+            }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            val svc = g.getService(SERVICE_UUID)
-            val w = svc?.getCharacteristic(WRITE_UUID)
-            val n = svc?.getCharacteristic(NOTIFY_UUID)
-            if (status != BluetoothGatt.GATT_SUCCESS || w == null || n == null) {
-                log("!! recorder service not found (status $status)")
-                if (pairTarget != null) pairFailed("That device isn't a supported recorder.")
-                else g.disconnect()
-                return
+            guard("onServicesDiscovered") {
+                val svc = g.getService(SERVICE_UUID)
+                val w = svc?.getCharacteristic(WRITE_UUID)
+                val n = svc?.getCharacteristic(NOTIFY_UUID)
+                if (status != BluetoothGatt.GATT_SUCCESS || w == null || n == null) {
+                    log("!! recorder service not found (status $status)")
+                    if (pairTarget != null) pairFailed("That device isn't a supported recorder.")
+                    else g.disconnect()
+                    return
+                }
+                writeChar = w
+                g.setCharacteristicNotification(n, true)
+                val cccd = n.getDescriptor(CCCD_UUID)
+                @Suppress("DEPRECATION")
+                cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                @Suppress("DEPRECATION")
+                g.writeDescriptor(cccd)
             }
-            writeChar = w
-            g.setCharacteristicNotification(n, true)
-            val cccd = n.getDescriptor(CCCD_UUID)
-            @Suppress("DEPRECATION")
-            cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            @Suppress("DEPRECATION")
-            g.writeDescriptor(cccd)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) { log("!! notify enable failed $status"); g.disconnect(); return }
-            handshakeTimeout = Runnable {
-                log("!! no handshake from the recorder in time")
-                gatt?.disconnect()
-            }.also { h.postDelayed(it, HANDSHAKE_TIMEOUT_MS) }
+            guard("onDescriptorWrite") {
+                if (status != BluetoothGatt.GATT_SUCCESS) { log("!! notify enable failed $status"); g.disconnect(); return }
+                handshakeTimeout = Runnable {
+                    log("!! no handshake from the recorder in time")
+                    gatt?.disconnect()
+                }.also { h.postDelayed(it, HANDSHAKE_TIMEOUT_MS) }
+            }
         }
 
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -523,8 +533,19 @@ object T150 {
         }
     }
 
+    /** Runs a callback; an exception is recorded and shown instead of killing the app. */
+    private inline fun guard(where: String, f: () -> Unit) {
+        try { f() } catch (e: Throwable) {
+            val report = CrashLog.record(app, where, e)
+            log("!! internal error in $where: $e")
+            _ui.update { it.copy(lastCrash = report) }
+        }
+    }
+
     /** Bulk sync and live audio take their traffic straight from here; the rest is parsed. */
-    private fun route(data: ByteArray) {
+    private fun route(data: ByteArray) = guard("data from the recorder") { routeInner(data) }
+
+    private fun routeInner(data: ByteArray) {
         val s = bleSync
         if (s != null && s.running) { s.onData(data); return }
         if (live?.offer(data) == true) return
