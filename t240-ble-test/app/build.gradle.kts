@@ -41,7 +41,10 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all { it.systemProperty("robolectric.graphicsMode", "NATIVE") }
+            all {
+                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                System.getProperty("probe.dir")?.let { d -> it.systemProperty("probe.dir", d) }
+            }
         }
     }
 }
@@ -59,6 +62,7 @@ dependencies {
 
     testImplementation(composeBom)
     testImplementation("junit:junit:4.13.2")
+    testImplementation("io.github.jaredmdobson:concentus:1.0.2")   // FormatProbe only
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.20.0")
