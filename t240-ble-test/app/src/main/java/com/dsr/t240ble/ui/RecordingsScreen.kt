@@ -220,6 +220,7 @@ private fun PlayerBar(s: AppUi, a: Actions, modifier: Modifier) {
                 value = dragging ?: if (pl.durationSec > 0) (pl.positionSec.toFloat() / pl.durationSec).coerceIn(0f, 1f) else 0f,
                 onValueChange = { dragging = it },
                 onValueChangeFinished = { dragging?.let(a.seek); dragging = null },
+                colors = androidx.compose.material3.SliderDefaults.colors(inactiveTrackColor = cs.outline.copy(alpha = 0.5f)),
                 modifier = Modifier.padding(horizontal = 8.dp).height(24.dp),
             )
         }
