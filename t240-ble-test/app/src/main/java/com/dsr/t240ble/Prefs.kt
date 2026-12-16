@@ -34,6 +34,10 @@ class Prefs(ctx: Context) {
         get() = p.getString("last_sync_summary", null)
         set(v) = p.edit().putString("last_sync_summary", v).apply()
 
+    var supportAddress: String?
+        get() = p.getString("support_addr", null)
+        set(v) = p.edit().putString("support_addr", v).apply()
+
     var onboarded: Boolean
         get() = p.getBoolean("onboarded", false)
         set(v) = p.edit().putBoolean("onboarded", v).apply()

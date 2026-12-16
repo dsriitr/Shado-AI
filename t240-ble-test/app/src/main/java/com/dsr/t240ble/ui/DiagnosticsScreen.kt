@@ -47,6 +47,7 @@ import com.dsr.t240ble.LinkState
 @Composable
 fun DiagnosticsScreen(s: AppUi, a: Actions, onBack: () -> Unit) {
     var raw by remember { mutableStateOf("") }
+    var addr by remember { mutableStateOf(s.support.address) }
     val connected = s.link.state == LinkState.CONNECTED
     val cs = MaterialTheme.colorScheme
     Scaffold(
@@ -75,6 +76,37 @@ fun DiagnosticsScreen(s: AppUi, a: Actions, onBack: () -> Unit) {
                     SelectionContainer {
                         Text(s.lastCrash.lines().take(40).joinToString("\n"), fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp, lineHeight = 14.sp, color = cs.onErrorContainer)
+                    }
+                }
+            }
+            item {
+                Panel {
+                    Text("Live support", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Sends this log to a computer on the same WiFi and lets it run the tools below. " +
+                            "No audio is sent. Turns itself off after an hour.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = addr, onValueChange = { addr = it },
+                            label = { Text("Computer address") },
+                            placeholder = { Text("10.94.147.107:8780") },
+                            singleLine = true, enabled = !s.support.on,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (s.support.on) FilledTonalButton(onClick = a.stopSupport) { Text("Stop") }
+                        else androidx.compose.material3.Button(onClick = { a.startSupport(addr) }, enabled = addr.isNotBlank()) { Text("Start") }
+                    }
+                    if (s.support.status.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            s.support.status + if (s.support.on) " · ${s.support.sent} lines sent" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (s.support.status.startsWith("Can't")) cs.error else cs.onSurfaceVariant,
+                        )
                     }
                 }
             }

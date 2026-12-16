@@ -64,6 +64,8 @@ class Actions(
     val checkUpdate: () -> Unit = {},
     val downloadUpdate: () -> Unit = {},
     val installUpdate: () -> Unit = {},
+    val startSupport: (String) -> Unit = {},
+    val stopSupport: () -> Unit = {},
 )
 
 enum class Tab { HOME, RECORDINGS, SETTINGS }

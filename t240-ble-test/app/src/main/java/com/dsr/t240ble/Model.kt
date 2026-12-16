@@ -86,5 +86,6 @@ data class AppUi(
     val lastCrash: String? = null,
     val appVersion: String = "",
     val update: UpdateUi = UpdateUi(),
+    val support: SupportUi = SupportUi(),
     val log: List<String> = emptyList(),
 )

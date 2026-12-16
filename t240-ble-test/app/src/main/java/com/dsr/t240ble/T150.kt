@@ -139,6 +139,7 @@ object T150 {
                 paired = addr != null,
                 lastCrash = CrashLog.takePrevious(app),
                 appVersion = Updater.installedName(app),
+                support = SupportUi(address = prefs.supportAddress ?: ""),
                 link = LinkUi(
                     state = if (addr == null) LinkState.NO_DEVICE else LinkState.SEARCHING,
                     device = DeviceInfo(name = prefs.deviceName ?: "", address = addr ?: ""),
@@ -336,6 +337,18 @@ object T150 {
         val hex = text.replace(Regex("[^0-9A-Fa-f]"), "")
         if (hex.isEmpty() || hex.length % 2 != 0) { log("!! raw: need an even number of hex digits"); return@post }
         sendFrame(ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }, "raw")
+    }
+
+    /** One-paragraph state dump for support sessions. */
+    fun summary(): String {
+        val s = _ui.value
+        val d = s.link.device
+        return "STATUS link=${s.link.state}${s.link.detail?.let { " ($it)" } ?: ""} bound=$bound " +
+            "device=${d.name} ${d.address} battery=${d.battery} fw=${d.fwBle}/${d.fwWifi} " +
+            "free=${d.storageFreeKb}KB rec=${s.rec.phase} ${s.rec.seconds}s sync=${s.sync.running}/${s.sync.stage} " +
+            "${s.sync.fileIndex}/${s.sync.fileCount} ${s.sync.bytes}/${s.sync.totalBytes}B " +
+            "wifiSsid=$wifiSsid pass=${deviceUuid?.take(8)} mtu=${mtuPayload + 3} recordings=${s.recordings.size} " +
+            "background=${s.background}"
     }
 
     fun readBattery() = h.post { if (bound) sendFrame(frame(CMD_BATTERY), "battery") }
@@ -831,6 +844,7 @@ object T150 {
             logBuf.toList()
         }
         _ui.update { it.copy(log = snap) }
+        SupportLink.onLog(line)
     }
 
     private fun hex(b: ByteArray) = b.joinToString(" ") { "%02X".format(it) }

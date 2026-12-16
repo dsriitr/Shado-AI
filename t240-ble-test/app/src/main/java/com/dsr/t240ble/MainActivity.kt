@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
             checkUpdate = { Updater.check(this, quiet = false) },
             downloadUpdate = { Updater.download(this) },
             installUpdate = { Updater.install(this) },
+            startSupport = { SupportLink.start(it) },
+            stopSupport = { SupportLink.stop() },
         )
 
         setContent {
