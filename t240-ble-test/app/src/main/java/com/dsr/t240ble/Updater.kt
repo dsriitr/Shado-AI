@@ -60,7 +60,9 @@ object Updater {
             if (!quiet) set { UpdateUi(UpdateState.CHECKING) }
             // While GitHub releases aren't flowing, the developer's computer can also serve
             // updates on the local network (same host as Live support, port 8771).
-            val lan = try { lanLatest() } catch (_: Exception) { null }
+            val lanHost = T150.prefs.supportAddress?.substringBefore(':')?.ifEmpty { null }
+            var lanUnreachable = false
+            val lan = try { lanLatest() } catch (_: Exception) { lanUnreachable = lanHost != null; null }
             if (lan != null && lan.first > installedCode(app)) {
                 apkUrl = lan.third
                 T150.log("update available from the local computer: ${lan.second}")
@@ -73,7 +75,16 @@ object Updater {
                     setRequestProperty("User-Agent", "Shado-Android")
                     connectTimeout = 15_000; readTimeout = 15_000
                 }
-                if (c.responseCode == 404) { set { UpdateUi(if (quiet) UpdateState.IDLE else UpdateState.UP_TO_DATE) }; return@execute }
+                if (c.responseCode == 404) {
+                    set {
+                        when {
+                            quiet -> UpdateUi()
+                            lanUnreachable -> UpdateUi(UpdateState.ERROR, message = "Couldn't reach your computer at $lanHost. Is the phone on the same WiFi? (The address is set in Diagnostics → Live support.)")
+                            else -> UpdateUi(UpdateState.UP_TO_DATE)
+                        }
+                    }
+                    return@execute
+                }
                 if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
                 val j = JSONObject(c.inputStream.bufferedReader().readText())
                 val code = j.optString("tag_name").substringAfterLast('-').toLongOrNull() ?: 0L
@@ -86,7 +97,13 @@ object Updater {
                     T150.log("update available: $name")
                     set { UpdateUi(UpdateState.AVAILABLE, latestName = name) }
                 } else {
-                    set { UpdateUi(if (quiet) UpdateState.IDLE else UpdateState.UP_TO_DATE) }
+                    set {
+                        when {
+                            quiet -> UpdateUi()
+                            lanUnreachable -> UpdateUi(UpdateState.ERROR, message = "Couldn't reach your computer at $lanHost, and there's nothing newer online.")
+                            else -> UpdateUi(UpdateState.UP_TO_DATE)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 T150.log("!! update check failed: $e")
